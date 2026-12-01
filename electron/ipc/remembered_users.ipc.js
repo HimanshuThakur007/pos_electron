@@ -25,7 +25,7 @@ ipcMain.handle("get-credentials-for-user", async (event, email) => {
 });
 
 ipcMain.handle("save-remembered-user", async (event, { email, password }) => {
-  console.log(`IPC: Received 'save-remembered-user' for ${email}`);
+  // console.log(`IPC: Received 'save-remembered-user' for ${email}`);
   try {
     await saveRememberedUser(email, password);
     return { success: true };
@@ -36,7 +36,7 @@ ipcMain.handle("save-remembered-user", async (event, { email, password }) => {
 });
 
 ipcMain.handle("remove-remembered-user", async (event, email) => {
-  console.log(`IPC: Received 'remove-remembered-user' for ${email}`);
+  // console.log(`IPC: Received 'remove-remembered-user' for ${email}`);
   try {
     removeRememberedUser(email);
     return { success: true };

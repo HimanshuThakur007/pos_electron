@@ -1,7 +1,8 @@
-import { useMemo, useCallback, createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import PosPrintReceipt from "../components/defaultTheme/PosPrintReceipt";
-import toast from "react-hot-toast";
+import { useMemo, useCallback } from "react";
+
+
+import { executePrintReceipt, formatDateDDMMYYYY } from "../core/services/printerService";
+export { executePrintReceipt, formatDateDDMMYYYY };
 
 export function usePosPrinting(
   branchInfo: any,
@@ -24,7 +25,7 @@ export function usePosPrinting(
       },
       billDetails: {
         billNo: generateInvoiceNumber(),
-        date: new Date().toLocaleString(),
+        date: formatDateDDMMYYYY(new Date()),
         cashier: userDetails.userName,
         customerName:
           (Array.isArray(selectedCustomer)
@@ -44,13 +45,32 @@ export function usePosPrinting(
             ""
           : "",
       },
-      cart: cart.map((item) => ({
-        ...item,
-        printDesc: item.printDesc || "",
-        schm_type: item.schm_type || "",
-        schm_camp_grp: item.schm_camp_grp || "",
-        hsn_code: item.hsn_code ? String(item.hsn_code).split(".")[0] : "",
-      })),
+      cart: cart.map((item: any) => {
+        const {
+          couponDiscount,
+          lineTotalDiscount,
+          lineCouponDiscount,
+          ...rest
+        } = item;
+        const totalLineDiscount =
+          lineTotalDiscount !== undefined
+            ? Number(lineTotalDiscount)
+            : Number(item.discount || 0) * Number(item.qty || 1);
+        return {
+          ...rest,
+          printDesc: item.printDesc || "",
+          schm_type: item.schm_type || "",
+          schm_camp_grp: item.schm_camp_grp || "",
+          hsn_code: item.hsn_code ? String(item.hsn_code).split(".")[0] : "",
+          discount: totalLineDiscount,
+          isDiscountTotal: true,
+          subtotal: Math.max(
+            0,
+            (Number(item.price) || 0) * (Number(item.qty) || 1) -
+              totalLineDiscount,
+          ),
+        };
+      }),
       totals: {
         totalQty: totals.totalQty,
         grossAmount: totals.grossAmount,
@@ -76,57 +96,7 @@ export function usePosPrinting(
   const handlePrintReceipt = useCallback(
     async (data?: any) => {
       const receiptData = data ? { ...data } : { ...printBillData };
-
-      // Format hsn_code for all items to remove decimal places (e.g. "121190.0" -> "121190")
-      if (receiptData.cart && Array.isArray(receiptData.cart)) {
-        receiptData.cart = receiptData.cart.map((item: any) => ({
-          ...item,
-          hsn_code: item.hsn_code ? String(item.hsn_code).split(".")[0] : "",
-        }));
-      }
-
-      console.log("Preparing to print receipt with data:", receiptData);
-      try {
-        if (
-          (window as any).posApi &&
-          (window as any).posApi.printEscposReceipt
-        ) {
-          try {
-            const escResult = await (window as any).posApi.printEscposReceipt(
-              receiptData,
-            );
-            if (escResult?.status === "success") return;
-          } catch (escError) {
-            console.error(
-              "ESC/POS error, falling back to HTML print:",
-              escError,
-            );
-          }
-        }
-
-        const content = renderToStaticMarkup(
-          createElement(PosPrintReceipt as any, {
-            storeDetails: receiptData.storeDetails,
-            billDetails: receiptData.billDetails,
-            cart: receiptData.cart,
-            totals: receiptData.totals,
-          }),
-        );
-
-        const htmlContent = `
-      <html>
-        <head><style>@page { margin: 0mm; } html, body { width: 72mm; margin: 0; padding: 0; font-family: "Roboto Mono", monospace; font-size: 10px; }</style></head>
-        <body>${content}</body>
-      </html>`;
-
-        if ((window as any).posApi && (window as any).posApi.printReceipt) {
-          const result = await (window as any).posApi.printReceipt(htmlContent);
-          if (result?.status !== "success")
-            toast.error("Printing failed: " + result?.message);
-        }
-      } catch (error) {
-        console.error("❌ Error generating receipt:", error);
-      }
+      await executePrintReceipt(receiptData);
     },
     [printBillData],
   );

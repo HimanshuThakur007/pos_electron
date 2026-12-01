@@ -181,18 +181,18 @@ export default function CustomerSearchCardClassic({
           </div>
 
           <div className="mt-1">
-            {displayResults?.length !== 0 && (
+            {selectedCustomer || (displayResults && displayResults.length > 0) ? (
               <button
                 type="button"
-                onClick={() => onEditSelected?.(displayResults)}
+                onClick={() =>
+                  onEditSelected?.(selectedCustomer || displayResults)
+                }
                 className="w-full rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-2 text-xs font-semibold text-slate-800 hover:bg-blue-100 active:scale-[0.99] transition flex items-center justify-center gap-1.5"
               >
                 <Edit size={13} className="text-blue-600" />
                 Edit Customer
               </button>
-            )}
-
-            {!selectedCustomer &&
+            ) : (
               displaySearched &&
               displayResults?.length === 0 && (
                 <button
@@ -203,7 +203,8 @@ export default function CustomerSearchCardClassic({
                   <Plus size={13} />
                   Add New Customer
                 </button>
-              )}
+              )
+            )}
           </div>
         </div>
       </div>

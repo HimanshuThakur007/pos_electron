@@ -1,9 +1,18 @@
 import { useState, useEffect, useCallback } from "react";
 
-export function useCustomerDisplay() {
+export function useCustomerDisplay(autoOpen: boolean = false) {
   const [customerWindow, setCustomerWindow] = useState<Window | null>(null);
 
+  const closeCustomerDisplay = useCallback(() => {
+    sessionStorage.setItem("customer_display_cancelled", "true");
+    if (customerWindow && !customerWindow.closed) {
+      customerWindow.close();
+    }
+    setCustomerWindow(null);
+  }, [customerWindow]);
+
   const openCustomerDisplay = useCallback(() => {
+    sessionStorage.removeItem("customer_display_cancelled");
     if (customerWindow && !customerWindow.closed) {
       customerWindow.focus();
       return;
@@ -20,31 +29,50 @@ export function useCustomerDisplay() {
     );
 
     if (win) {
-      Array.from(document.styleSheets).forEach((styleSheet) => {
+      // Copy all style & link elements directly from main document head to customer window
+      const headNodes = document.head.querySelectorAll(
+        "style, link[rel='stylesheet']",
+      );
+      headNodes.forEach((node) => {
         try {
-          if (styleSheet.href) {
-            const link = win.document.createElement("link");
-            link.rel = "stylesheet";
-            link.href = styleSheet.href;
-            win.document.head.appendChild(link);
-          } else if (styleSheet.cssRules) {
-            const style = win.document.createElement("style");
-            Array.from(styleSheet.cssRules).forEach((rule) => {
-              style.appendChild(win.document.createTextNode(rule.cssText));
-            });
-            win.document.head.appendChild(style);
-          }
+          win.document.head.appendChild(node.cloneNode(true));
         } catch (e) {
-          console.warn("Could not copy stylesheet", e);
+          console.warn("Could not copy stylesheet node to customer window", e);
         }
       });
+
       win.document.title = "Customer Display - Market99";
+      win.document.body.style.margin = "0";
+      win.document.body.style.padding = "0";
+      win.document.body.style.backgroundColor = "#020617";
+      win.document.body.style.overflow = "hidden";
+
       setCustomerWindow(win);
       win.onbeforeunload = () => {
         setCustomerWindow(null);
       };
     }
   }, [customerWindow]);
+
+  const toggleCustomerDisplay = useCallback(() => {
+    if (customerWindow && !customerWindow.closed) {
+      closeCustomerDisplay();
+    } else {
+      openCustomerDisplay();
+    }
+  }, [customerWindow, closeCustomerDisplay, openCustomerDisplay]);
+
+  // Auto-open on mount unless user explicitly cancelled it in this session
+  useEffect(() => {
+    const isCancelled =
+      sessionStorage.getItem("customer_display_cancelled") === "true";
+    if (autoOpen && !isCancelled) {
+      const timer = setTimeout(() => {
+        openCustomerDisplay();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [autoOpen, openCustomerDisplay]);
 
   useEffect(() => {
     return () => {
@@ -54,5 +82,10 @@ export function useCustomerDisplay() {
     };
   }, [customerWindow]);
 
-  return { customerWindow, openCustomerDisplay };
+  return {
+    customerWindow,
+    openCustomerDisplay,
+    closeCustomerDisplay,
+    toggleCustomerDisplay,
+  };
 }

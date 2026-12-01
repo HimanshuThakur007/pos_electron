@@ -124,6 +124,7 @@ export const createTempItemsTableSqlite = () => {
     db.prepare(sql).run();
   } catch (err) {
     console.error("❌ SQLite Create Items Table Error:", err.message);
+    throw err;
   }
 };
 
@@ -138,6 +139,16 @@ export const insertItemsBulkSqlite = (items) => {
   );
 
   try {
+    const tableExists = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
+      .get(TEMP_TABLE_NAME);
+    if (!tableExists) {
+      console.warn(
+        `⚠️ Table ${TEMP_TABLE_NAME} does not exist. Creating temporary items table now...`,
+      );
+      createTempItemsTableSqlite();
+    }
+
     const placeholders = COLUMNS.map(() => "?").join(", ");
     const columnNames = COLUMNS.join(", ");
 
@@ -172,6 +183,16 @@ export const insertItemsBulkSqlite = (items) => {
 ====================================================== */
 export const createItemsIndexesSqlite = () => {
   try {
+    const tableExists = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
+      .get(TEMP_TABLE_NAME);
+    if (!tableExists) {
+      console.warn(
+        `⚠️ Cannot create indexes: ${TEMP_TABLE_NAME} does not exist.`,
+      );
+      return;
+    }
+
     db.prepare(
       `CREATE INDEX IF NOT EXISTS idx_items_oldBarCode_temp ON ${TEMP_TABLE_NAME} (oldBarCode)`,
     ).run();
@@ -188,15 +209,25 @@ export const createItemsIndexesSqlite = () => {
 ====================================================== */
 export const swapItemsTablesSqlite = () => {
   try {
+    const tableExists = db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
+      .get(TEMP_TABLE_NAME);
+    if (!tableExists) {
+      console.warn(
+        `⚠️ Cannot swap tables: ${TEMP_TABLE_NAME} does not exist.`,
+      );
+      return;
+    }
+
     const backup = `${TABLE_NAME}_old`;
 
     const swapTransaction = db.transaction(() => {
       db.prepare(`DROP TABLE IF EXISTS ${backup}`).run();
 
-      const tableExists = db
+      const mainTableExists = db
         .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
         .get(TABLE_NAME);
-      if (tableExists) {
+      if (mainTableExists) {
         db.prepare(`ALTER TABLE ${TABLE_NAME} RENAME TO ${backup}`).run();
       }
 

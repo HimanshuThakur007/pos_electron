@@ -83,17 +83,13 @@ async function runSync() {
 
     // Sync all active sequence counters individually
     for (const activeSeries of pendingSeries) {
-      const shortFyCode =
-        activeSeries.fy_code && activeSeries.fy_code.length >= 2
-          ? activeSeries.fy_code.slice(-2)
-          : activeSeries.fy_code;
-
       const docType = activeSeries.doc_type || 1;
+      const fullFyCode = activeSeries.fy_code || currentFyCode;
 
       const payload = {
         branch_code: activeSeries.branch_code,
         terminal_code: activeSeries.terminal_code,
-        fy_code: shortFyCode,
+        fy_code: fullFyCode,
         user_id: activeSeries.user_id,
         current_number: activeSeries.current_number,
         doc_type: docType,

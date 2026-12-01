@@ -26,12 +26,18 @@ interface PosHeaderProps {
 export default function PosHeader({
   userDetails,
   currentTime,
-  theme,
+  theme = "light",
   toggleTheme,
   onLogout,
   onOpenSettings,
   onEndDayClick,
 }: PosHeaderProps) {
+  const displayTime = currentTime instanceof Date ? currentTime : new Date();
+  const displayBranchName = userDetails?.branchName || "Market99";
+  const displayBranchCode = userDetails?.branchCode || "POS-001";
+  const displayUserName = userDetails?.userName || "Cashier";
+  const displayUserRole = userDetails?.userRole || "Cashier";
+
   return (
     <div
       className={`flex justify-between items-center px-4 py-2 shadow-sm border-b ${theme === "light" ? "bg-white text-gray-900 border-gray-200" : "bg-gray-900 text-white border-gray-700"}`}
@@ -46,10 +52,10 @@ export default function PosHeader({
         </div>
         <div>
           <div className="font-bold leading-none text-lg">
-            {userDetails.branchName}
+            {displayBranchName}
           </div>
           <div className="text-xs opacity-75 mt-1">
-            Branch Code: {userDetails.branchCode}
+            Branch Code: {displayBranchCode}
           </div>
         </div>
       </div>
@@ -67,12 +73,12 @@ export default function PosHeader({
           className="font-medium text-lg"
           style={{ fontVariantNumeric: "tabular-nums" }}
         >
-          {currentTime.toLocaleTimeString("en-US", { hour12: true })}
+          {displayTime.toLocaleTimeString("en-US", { hour12: true })}
         </span>
         <span
           className={`text-sm border-l pl-3 ${theme === "light" ? "border-gray-300" : "border-gray-600"}`}
         >
-          {currentTime.toLocaleDateString("en-US", {
+          {displayTime.toLocaleDateString("en-US", {
             weekday: "short",
             day: "numeric",
             month: "short",
@@ -108,9 +114,9 @@ export default function PosHeader({
 
         <div className="flex items-center gap-2 text-right">
           <div>
-            <div className="font-bold leading-none">{userDetails.userName}</div>
+            <div className="font-bold leading-none">{displayUserName}</div>
             <div className="text-xs opacity-75 mt-0.5">
-              {userDetails.userRole}
+              {displayUserRole}
             </div>
           </div>
           <div

@@ -1,21 +1,24 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { usePosCart } from "./usePosCart";
-import { type CartItem } from "../utils/posUtils";
+import { type CartItem } from "../core/utils/posUtils";
 import { usePosSearch } from "./usePosSearch";
 import { usePosBilling } from "./usePosBilling";
 import { usePosKeyboard } from "./usePosKeyboard";
 import { useUserDetails } from "./useUserDetails";
 import { useSystemState } from "./useSystemState";
 import { useCustomerDisplay } from "./useCustomerDisplay";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../core/context/AuthContext";
 import { showDialog } from "../components/common/GlobalAlert";
+import { useCouponLogic } from "./useCouponLogic";
 
 interface PosLogicOptions {
   isB2B?: boolean;
+  isSaleReturn?: boolean;
 }
 
 export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
   const isB2B = options?.isB2B || false;
+  const isSaleReturn = options?.isSaleReturn || false;
 
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [showCalculator, setShowCalculator] = useState(false);
@@ -29,7 +32,12 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
   const [customerKeyword, setCustomerKeyword] = useState("");
 
   const { userDetails, branchInfo } = useUserDetails();
-  const { customerWindow, openCustomerDisplay } = useCustomerDisplay();
+  const {
+    customerWindow,
+    openCustomerDisplay,
+    closeCustomerDisplay,
+    toggleCustomerDisplay,
+  } = useCustomerDisplay();
   const { isServerOnline, isNetworkOnline } = useAuth();
   const {
     theme,
@@ -46,22 +54,173 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
   const isOnline = isServerOnline;
 
   const {
-    cart,
+    cart: baseCart,
     setCart,
     selectedIndex,
     setSelectedIndex,
     addToCart,
     removeFromCart,
-    clearCart,
+    clearCart: originalClearCart,
     updateQty,
     handleQtyChange,
     handleQtyBlur,
-    totals,
+    totals: originalTotals,
     tableFocusTrigger,
     setTableFocusTrigger,
     qtyFocusTrigger,
     setQtyFocusTrigger,
   } = usePosCart(scanInputRef, userDetails);
+
+  const { appliedCoupon, handleApplyCoupon, handleRemoveCoupon, clearCoupon } =
+    useCouponLogic(baseCart, userDetails.branchCode);
+
+  const clearCart = useCallback(() => {
+    originalClearCart();
+    clearCoupon();
+  }, [originalClearCart, clearCoupon]);
+
+  const couponDiscountAmount = appliedCoupon?.amount || 0;
+
+  const { cart, totals } = useMemo(() => {
+    if (baseCart.length === 0) {
+      return { cart: baseCart, totals: originalTotals };
+    }
+
+    let remainingCoupon = couponDiscountAmount;
+
+    const newCart = baseCart.map((item) => {
+      const itemValue = (item.price - item.discount) * item.qty;
+      let itemCouponDiscount = 0;
+
+      if (remainingCoupon > 0 && itemValue > 0) {
+        itemCouponDiscount = Math.min(remainingCoupon, itemValue);
+        remainingCoupon -= itemCouponDiscount;
+      }
+
+      const perUnitCouponDiscount = itemCouponDiscount / item.qty;
+
+      return {
+        ...item,
+        discount: item.discount + perUnitCouponDiscount,
+        couponDiscount: perUnitCouponDiscount,
+        lineTotalDiscount: (item.discount + perUnitCouponDiscount) * item.qty,
+        lineCouponDiscount: itemCouponDiscount,
+      };
+    });
+
+    const activeCustomer = selectedCustomer || userDetails;
+    const custObj = Array.isArray(activeCustomer)
+      ? activeCustomer[0]
+      : activeCustomer;
+    const custGstin = isB2B ? custObj?.gstin || customerKeyword || "" : "";
+    const branchGstin = branchInfo?.gstin || "";
+    let taxRegion = "CGST/SGST";
+    if (isB2B && custGstin && branchGstin) {
+      if (custGstin.substring(0, 2) !== branchGstin.substring(0, 2)) {
+        taxRegion = "IGST";
+      }
+    }
+
+    let totalQty = 0;
+    let grossAmount = 0;
+    let totalDiscount = 0;
+    let taxableValue = 0;
+    let totalTax = 0;
+    let totalCGST = 0;
+    let totalSGST = 0;
+    let totalIGST = 0;
+
+    const enrichedCart = newCart.map((item) => {
+      const schemeDiscount =
+        (item.discount - (item.couponDiscount || 0)) * item.qty;
+      const preCouponLineTotal = item.price * item.qty - schemeDiscount;
+      const taxRate = item.tax || 0;
+      const roundedTaxable = Number(
+        (preCouponLineTotal / (1 + taxRate / 100)).toFixed(2),
+      );
+      const itemGST = Number((preCouponLineTotal - roundedTaxable).toFixed(2));
+
+      let cgst = 0;
+      let sgst = 0;
+      let igst = 0;
+      let roundedTax = 0;
+
+      if (taxRegion === "IGST") {
+        igst = itemGST;
+        roundedTax = igst;
+      } else {
+        cgst = Number((itemGST / 2).toFixed(2));
+        sgst = Number((itemGST / 2).toFixed(2));
+        roundedTax = itemGST;
+      }
+
+      totalQty += item.qty;
+      grossAmount += item.price * item.qty;
+      totalDiscount += item.discount * item.qty;
+      taxableValue += roundedTaxable;
+      totalTax += roundedTax;
+      totalCGST += cgst;
+      totalSGST += sgst;
+      totalIGST += igst;
+
+      return {
+        ...item,
+        taxable_amount: roundedTaxable,
+        tax_amount: roundedTax,
+        cgst,
+        sgst,
+        igst,
+      };
+    });
+
+    const finalTaxable = Number(taxableValue.toFixed(2));
+    const finalTax = Number(totalTax.toFixed(2));
+    const finalCGST = Number(totalCGST.toFixed(2));
+    const finalSGST = Number(totalSGST.toFixed(2));
+    const finalIGST = Number(totalIGST.toFixed(2));
+
+    const invoiceTotal = Number((finalTaxable + finalTax).toFixed(2));
+
+    const sumOfLineSubtotals = enrichedCart.reduce(
+      (acc, item) => acc + (item.price - item.discount) * item.qty,
+      0,
+    );
+
+    const unroundedFinalTotal = Number((sumOfLineSubtotals - couponDiscountAmount).toFixed(2));
+    const roundedGrandTotal = Math.round(unroundedFinalTotal);
+    const roundOff = Number(
+      (roundedGrandTotal - (invoiceTotal - couponDiscountAmount)).toFixed(2),
+    );
+
+    console.log("roundedGrandTotal", roundedGrandTotal, "roundOff", roundOff);
+    return {
+      cart: enrichedCart,
+      totals: {
+        ...originalTotals,
+        totalQty,
+        grossAmount: Number(grossAmount.toFixed(2)),
+        totalDiscount: Number(totalDiscount.toFixed(2)),
+        taxableValue: finalTaxable,
+        totalTax: finalTax,
+        totalCGST: finalCGST,
+        totalSGST: finalSGST,
+        totalIGST: finalIGST,
+        grandTotal: unroundedFinalTotal,
+        roundedGrandTotal,
+        unroundedFinalTotal,
+        roundOff,
+      },
+    };
+  }, [
+    baseCart,
+    originalTotals,
+    couponDiscountAmount,
+    selectedCustomer,
+    customerKeyword,
+    branchInfo,
+    isB2B,
+    userDetails,
+  ]);
 
   const lastAddedItemCode = useRef<string | null>(null);
 
@@ -81,6 +240,7 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
   }, scanInputRef);
 
   const {
+    isSavingBill,
     handleSaveBill,
     handleHoldSale,
     handleNewSale,
@@ -90,6 +250,8 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
     handleShowTransactions: baseShowTransactions,
     handleReprint,
     handleReprintBill,
+    isReprinting,
+    reprintingBillNo,
     generateInvoiceNumber,
     transactions,
     showTransactions,
@@ -121,6 +283,8 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
     setCustomerKeyword,
     isB2B,
     customerKeyword,
+    appliedCoupon,
+    isSaleReturn,
   );
 
   const handleShowTransactions = useCallback(
@@ -253,8 +417,12 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
     handleCloseShortcuts,
     handleCloseCalculator,
     openCustomerDisplay,
+    closeCustomerDisplay,
+    toggleCustomerDisplay,
     handleReprint,
     handleReprintBill,
+    isReprinting,
+    reprintingBillNo,
     reprintTransactions,
     handlePrintReceipt,
     showTransactions,
@@ -263,6 +431,7 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
     handleSyncTransaction,
     handleShowTransactions,
     transactionMode,
+    isSavingBill,
     generateInvoiceNumber,
     isInvoiceLoading,
     handleSaveBill,
@@ -284,6 +453,9 @@ export function usePosLogic(onLogout?: () => void, options?: PosLogicOptions) {
     itemToDelete,
     setItemToDelete,
     onLogout: handleLogout,
+    appliedCoupon,
+    handleApplyCoupon,
+    handleRemoveCoupon,
     ...totals,
   };
 }

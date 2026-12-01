@@ -22,7 +22,7 @@ import {
   triggerSync,
 } from "../services/backgroundSync.js";
 import { triggerShiftSync } from "../services/shiftSync.js";
-import { API_BASE_URL, API_BASE_URL2 } from "../config.js";
+import { API_BASE_URL2 } from "../config.js";
 import { getLoginSession } from "../repositories/session.sqlite.repo.js";
 import { isServerOnline } from "../utils/network.js";
 
@@ -70,7 +70,7 @@ ipcMain.handle("get-last-bill", async (_, params = {}) => {
         const fy_code = params.fy_code;
 
         try {
-          const url = `${API_BASE_URL}/transaction-sync/last/${fy_code}/${branch}/${terminal}/${cashier}`;
+          const url = `${API_BASE_URL2}/transaction-sync/last/${fy_code}/${branch}/${terminal}/${cashier}`;
           const controller = new AbortController();
           const timeout = setTimeout(() => controller.abort(), 3000);
           const response = await fetch(url, { signal: controller.signal });
@@ -126,12 +126,12 @@ ipcMain.handle("get-last-bill", async (_, params = {}) => {
 });
 
 ipcMain.handle("get-transactions", async (_, params) => {
-  console.log("Backend: get-transactions params received:", params);
+  // console.log("Backend: get-transactions params received:", params);
   if (!params) {
     console.warn("⚠️ Warning: get-transactions called without parameters.");
   }
   const result = getTransactionsSqlite(params || {});
-  console.log("Backend: get-transactions result count:", result.length);
+  // console.log("Backend: get-transactions result count:", result.length);
   return result;
 });
 
@@ -207,10 +207,8 @@ ipcMain.handle("get-last-synced-invoice", async (_, params) => {
         const terminal = params.terminal_code || "A";
         const cashier = params.cashier_id || 0;
         const fullFyCode = params.fy_code || "";
-        const shortFyCode =
-          fullFyCode.length >= 2 ? fullFyCode.slice(-2) : fullFyCode;
 
-        const url = `${API_BASE_URL2}/pos/invoice-series?branch_code=${branch}&terminal_code=${terminal}&fy_code=${shortFyCode}&user_id=${cashier}&doc_type=${doc_type}`;
+        const url = `${API_BASE_URL2}/pos/bill-comparison/max-invoice-no?branch_code=${branch}&terminal_code=${terminal}&fy_code=${fullFyCode}&doc_type=${doc_type}`;
         console.log("url-get-last-synced-invoice", url);
         const session = getLoginSession() || {};
         const token = session.token || session.auth_token || "";
@@ -229,11 +227,16 @@ ipcMain.handle("get-last-synced-invoice", async (_, params) => {
 
         if (response.ok) {
           const json = await response.json();
-          // Safely extract from rows array or data object
+          // Safely extract from data object or rows array
           const data = json.data || json.rows || json;
           const invoiceData = Array.isArray(data) ? data[0] : data;
-          if (invoiceData && invoiceData.current_number !== undefined) {
-            const apiNumber = Number(invoiceData.current_number || 0);
+          if (invoiceData) {
+            const apiNumber = Number(
+              invoiceData.max_seq_number ??
+              invoiceData.current_number ??
+              invoiceData.max_number ??
+              0,
+            );
 
             const localInvoice = getLastSyncedInvoiceSqlite(params);
             const localNumber = localInvoice
@@ -255,7 +258,10 @@ ipcMain.handle("get-last-synced-invoice", async (_, params) => {
                 user_id: cashier,
                 fy_code: fullFyCode, // keep full fy_code for local db matching
                 current_number: apiNumber,
-                bill_no: invoiceData.bill_no || invoiceData.invoice_no,
+                bill_no:
+                  invoiceData.max_invoice_no ||
+                  invoiceData.bill_no ||
+                  invoiceData.invoice_no,
                 doc_type: doc_type,
               });
             }

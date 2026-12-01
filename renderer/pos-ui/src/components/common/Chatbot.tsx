@@ -397,19 +397,20 @@ export default function Chatbot() {
         </div>
       )}
 
-      <div className="fixed bottom-6 right-6 z-50 font-sans antialiased">
+      <div className="fixed bottom-3 right-3 z-40 font-sans antialiased">
         {!isOpen ? (
           <button
             onClick={() => setIsOpen(true)}
-            className="group relative bg-gradient-to-br from-gray-900 to-gray-800 hover:from-gray-800 hover:to-gray-900 text-white p-4 rounded-2xl shadow-2xl hover:shadow-3xl transition-all duration-300 hover:scale-105 active:scale-95"
+            className="group relative bg-gradient-to-br from-gray-900 to-gray-800 hover:from-gray-800 hover:to-gray-900 text-white p-2.5 rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer flex items-center justify-center"
+            title="Open AI Assistant"
             style={{
-              boxShadow: "0 20px 35px -10px rgba(0,0,0,0.3)",
+              boxShadow: "0 10px 25px -5px rgba(0,0,0,0.3)",
             }}
           >
-            <MessageSquare size={22} />
-            <span className="absolute -top-1 -right-1 flex h-4 w-4">
+            <MessageSquare size={17} />
+            <span className="absolute -top-0.5 -right-0.5 flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-4 w-4 bg-emerald-500"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
             </span>
           </button>
         ) : (

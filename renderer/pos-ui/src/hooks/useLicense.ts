@@ -3,18 +3,16 @@ import toast from "react-hot-toast";
 import { useApi } from "./useApi";
 
 export const validateLicenseApi = async (
-  licenseKey: string,
   deviceId: string,
   apiPost: any,
 ): Promise<{ valid: boolean; message: string; isNetworkError?: boolean }> => {
   console.log("Validating license with API...", {
-    licenseKey,
     deviceId,
   });
 
   const { data, error } = await apiPost("licenses/validate", {
     device_id: deviceId,
-    license_key: licenseKey,
+    // license_key: licenseKey,
   });
   console.log("License validation response:", { data, error });
 
@@ -75,7 +73,7 @@ export function useLicense() {
           deviceId = await (window as any).posApi.getDeviceId();
         }
 
-        const result = await validateLicenseApi(storedKey, deviceId, post);
+        const result = await validateLicenseApi(deviceId, post);
 
         if (!result.valid && !result.isNetworkError) {
           if ((window as any).posApi && (window as any).posApi.removeLicense) {
@@ -99,19 +97,20 @@ export function useLicense() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const activateLicense = async (key: string) => {
+  const activateLicense = async () => {
     setIsLoading(true);
     try {
       let deviceId = "UNKNOWN_DEVICE";
       if ((window as any).posApi && (window as any).posApi.getDeviceId) {
         deviceId = await (window as any).posApi.getDeviceId();
       }
-
-      const result = await validateLicenseApi(key, deviceId, post);
+      // The key is now handled on the backend, so we pass an empty string.
+      const result = await validateLicenseApi(deviceId, post);
       console.log("License validation result:", result);
       if (result.valid) {
         // Notify the Electron backend to store the license and unblock background syncs
         if ((window as any).posApi && (window as any).posApi.saveLicense) {
+          const key = "true"; // Store a simple truthy value
           await (window as any).posApi.saveLicense(key);
         }
 

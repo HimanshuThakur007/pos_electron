@@ -26,14 +26,14 @@ export default function StartDayModal({
   previousDayClosing,
   previousDayDifference,
 }: StartDayModalProps) {
-  const [openingBalance, setOpeningBalance] = useState<string>("0");
+  const [openingBalance, setOpeningBalance] = useState<string>("1");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentTime, setCurrentTime] = useState(new Date());
 
   useEffect(() => {
     if (isOpen) {
       // When modal opens, set opening balance to previous closing if available
-      setOpeningBalance(previousDayClosing?.toString() || "0");
+      setOpeningBalance(previousDayClosing?.toString() || "1");
       const timer = setInterval(() => setCurrentTime(new Date()), 1000);
       return () => clearInterval(timer);
     }
@@ -63,8 +63,8 @@ export default function StartDayModal({
   });
 
   return (
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in duration-200 border border-slate-200">
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/70 p-4">
+      <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden border border-slate-200">
         {/* Header */}
         <div className="bg-slate-900 px-5 py-4 text-white flex justify-between items-center border-b border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -135,7 +135,7 @@ export default function StartDayModal({
               </div>
             )}
 
-          <div>
+          <div className="hidden">
             <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
               Opening Balance (₹)
             </label>

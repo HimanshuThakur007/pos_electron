@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import toast from "react-hot-toast";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
+import { useAuth } from "../core/context/AuthContext";
 import { showDialog } from "../components/common/GlobalAlert";
 
 export function useMainMenuLogic(onLogoutProp: () => void) {
@@ -25,16 +25,43 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
   const [fyCode, setFyCode] = useState("");
   const [userId, setUserId] = useState("");
   const [userName, setUserName] = useState("");
+  const [userRole, setUserRole] = useState("");
   const [forceEndDay, setForceEndDay] = useState(false);
-  const [isDayEndedForToday, setIsDayEndedForToday] = useState(false);
+  // const [isDayEndedForToday, setIsDayEndedForToday] = useState(false);
   const [syncStatus, setSyncStatus] = useState({
     items: false,
     stock: false,
     schemes: false,
     branches: false,
   });
+  const [bgSyncStatus, setBgSyncStatus] = useState<string>("idle");
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isMasterSyncing, setIsMasterSyncing] = useState<boolean>(false);
+  const [masterSyncLabel, setMasterSyncLabel] = useState<string>("");
+
+  useEffect(() => {
+    let unsubscribe = () => {};
+    if (window.posApi && window.posApi.onSyncStatusChange) {
+      unsubscribe = window.posApi.onSyncStatusChange((payload: any) => {
+        const status = typeof payload === "string" ? payload : payload?.status;
+        if (status) {
+          setBgSyncStatus(status);
+          setIsSyncing(status === "syncing");
+        }
+      });
+    }
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   const { isServerOnline, isNetworkOnline } = useAuth();
+
+  const isSyncActive =
+    isSyncing ||
+    isMasterSyncing ||
+    bgSyncStatus === "syncing" ||
+    (isServerOnline && pendingTxCount > 0);
 
   useEffect(() => {
     setBranchName(localStorage.getItem("branch_name") || "Market99");
@@ -44,6 +71,7 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
     setFyCode(localStorage.getItem("fy_code") || "");
     setUserId(localStorage.getItem("user_id") || "0");
     setUserName(localStorage.getItem("user_name") || "Cashier");
+    setUserRole(localStorage.getItem("user_role") || "Cashier");
   }, []);
 
   const handleLogoutClick = useCallback(async () => {
@@ -106,17 +134,24 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
   useEffect(() => {
     const checkSync = async () => {
       const todayStr = new Date().toDateString();
+      const currentBranch =
+        branchCode || localStorage.getItem("branch_code") || "";
+      const stockSync = localStorage.getItem(`last_stock_sync_${currentBranch}`);
+      const itemsSync = localStorage.getItem("last_items_sync");
+      const schemesSync = localStorage.getItem("last_schemes_sync");
+      const branchesSync = localStorage.getItem("last_branches_sync");
+
       setSyncStatus({
-        items: localStorage.getItem("last_items_sync") === todayStr,
-        stock:
-          localStorage.getItem(`last_stock_sync_${branchCode}`) === todayStr,
-        schemes: localStorage.getItem("last_schemes_sync") === todayStr,
-        branches: localStorage.getItem("last_branches_sync") === todayStr,
+        items: itemsSync === todayStr,
+        stock: stockSync === todayStr,
+        schemes: schemesSync === todayStr,
+        branches: branchesSync === todayStr,
       });
 
       if (window.posApi && (window.posApi as any).getPendingSyncCount) {
         try {
-          const currentFyCode = localStorage.getItem("fy_code") || "";
+          const currentFyCode =
+            fyCode || localStorage.getItem("fy_code") || "";
           const count = await (window.posApi as any).getPendingSyncCount(
             currentFyCode,
             {
@@ -131,41 +166,99 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
       }
     };
     checkSync();
-    const interval = setInterval(checkSync, 10000); // Check every 10 seconds
+    const interval = setInterval(checkSync, 5000); // Check every 5 seconds
     return () => clearInterval(interval);
-  }, [branchCode]);
+  }, [branchCode, fyCode]);
 
   // Automatically trigger sync processes when the system comes online
   useEffect(() => {
-    if (isServerOnline && fyCode) {
+    if (isServerOnline) {
+      const currentBranch =
+        branchCode || localStorage.getItem("branch_code") || "";
+      const currentFy = fyCode || localStorage.getItem("fy_code") || "";
+      const todayStr = new Date().toDateString();
+
       const triggerOnlineSyncs = async () => {
         try {
-          if ((window as any).electron?.ipcRenderer?.invoke) {
-            await (window as any).electron.ipcRenderer.invoke(
-              "trigger-background-sync",
-              fyCode,
+          const posApi = (window as any).posApi;
+
+          // Check if active session is open from previous day before auto-syncing stock
+          const reqData = {
+            branch_code: currentBranch,
+            terminal_code: terminalCode || "A",
+          };
+          const sessionRes = (window as any).electron?.ipcRenderer?.invoke
+            ? await (window as any).electron.ipcRenderer.invoke(
+                "get-active-terminal-session",
+                reqData,
+              )
+            : await (window as any).posApi?.getActiveTerminalSession?.(reqData);
+
+          const isPrevDayPending =
+            sessionRes?.session?.status?.toLowerCase() === "open" &&
+            sessionRes?.session?.isPreviousDay === true;
+
+          // Auto-sync stock if not synced today and day end of previous day is not pending
+          const stockSync = localStorage.getItem(
+            `last_stock_sync_${currentBranch}`,
+          );
+          if (
+            currentBranch &&
+            stockSync !== todayStr &&
+            posApi?.syncStock &&
+            !isPrevDayPending
+          ) {
+            setIsMasterSyncing(true);
+            setMasterSyncLabel("Syncing Stock Data...");
+            await posApi.syncStock(currentBranch, true);
+            localStorage.setItem(
+              `last_stock_sync_${currentBranch}`,
+              todayStr,
             );
+          }
+
+          // Auto-sync items if not synced today
+          const itemsSync = localStorage.getItem("last_items_sync");
+          if (itemsSync !== todayStr && posApi?.syncItems) {
+            setIsMasterSyncing(true);
+            setMasterSyncLabel("Syncing Master Items...");
+            const res = await posApi.syncItems(false);
+            if (res?.status === "success" || res?.success || res?.data?.success) {
+              localStorage.setItem("last_items_sync", todayStr);
+            }
+          }
+
+          if ((window as any).electron?.ipcRenderer?.invoke) {
+            if (currentFy) {
+              await (window as any).electron.ipcRenderer.invoke(
+                "trigger-background-sync",
+                currentFy,
+              );
+            }
             await (window as any).electron.ipcRenderer.invoke(
               "trigger-invoice-sync",
             );
             await (window as any).electron.ipcRenderer.invoke(
               "trigger-shift-sync",
             );
-          } else if (window.posApi) {
-            if ((window.posApi as any).triggerBackgroundSync)
-              await (window.posApi as any).triggerBackgroundSync(fyCode);
-            if ((window.posApi as any).triggerInvoiceSync)
-              await (window.posApi as any).triggerInvoiceSync();
-            if ((window.posApi as any).triggerShiftSync)
-              await (window.posApi as any).triggerShiftSync();
+          } else if (posApi) {
+            if (posApi.triggerBackgroundSync && currentFy)
+              await posApi.triggerBackgroundSync(currentFy);
+            if (posApi.triggerInvoiceSync)
+              await posApi.triggerInvoiceSync();
+            if (posApi.triggerShiftSync)
+              await posApi.triggerShiftSync();
           }
         } catch (error) {
           console.error("Failed to trigger syncs on reconnect:", error);
+        } finally {
+          setIsMasterSyncing(false);
+          setMasterSyncLabel("");
         }
       };
       triggerOnlineSyncs();
     }
-  }, [isServerOnline, fyCode]);
+  }, [isServerOnline, branchCode, fyCode]);
 
   useEffect(() => {
     firstButtonRef.current?.focus();
@@ -260,7 +353,6 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
               )
             : await (window as any).posApi?.getLastClosedSession?.(reqData);
 
-          let dayEndedToday = false;
           if (lastSessionRes?.success && lastSessionRes?.session) {
             setPreviousClosing(lastSessionRes.session.closing_amount);
             setPreviousDifference(lastSessionRes.session.difference);
@@ -269,44 +361,16 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
               lastSessionRes.session.raw_opened_at ||
               lastSessionRes.session.opened_at ||
               lastSessionRes.session.created_at;
+
             if (openTimeStr) {
-              let openDate = new Date();
-              if (typeof openTimeStr === "number")
-                openDate = new Date(openTimeStr);
-              else if (typeof openTimeStr === "string") {
-                const ddMatch = openTimeStr.match(/^(\d{2})-(\d{2})-(\d{4})/);
-                if (ddMatch) {
-                  openDate = new Date(
-                    Number(ddMatch[3]),
-                    Number(ddMatch[2]) - 1,
-                    Number(ddMatch[1]),
-                  );
-                } else {
-                  let str = openTimeStr;
-                  if (str.includes(" ") && !str.includes("T"))
-                    str = str.replace(" ", "T") + "Z";
-                  const d = new Date(str);
-                  if (!isNaN(d.getTime())) openDate = d;
-                }
-              }
-              const today = new Date();
-              if (
-                openDate.getDate() === today.getDate() &&
-                openDate.getMonth() === today.getMonth() &&
-                openDate.getFullYear() === today.getFullYear()
-              ) {
-                dayEndedToday = true;
-              }
+              // openTimeStr is available but its parsed Date is not needed here.
             }
           } else {
             setPreviousClosing(null);
             setPreviousDifference(null);
           }
 
-          setIsDayEndedForToday(dayEndedToday);
-          if (!dayEndedToday) {
-            setShowStartDayModal(true);
-          }
+          setShowStartDayModal(true);
         }
       } catch (e) {
         console.error("❌ Failed to check active terminal session", e);
@@ -335,7 +399,7 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
         if (res?.success) {
           setShowStartDayModal(false);
           toast.success("Day started successfully!");
-          if (res.session) setActiveSession(res.session);
+          if (res.session) setActiveSession({ ...res.session, status: "open" });
           else {
             const checkReq = {
               branch_code: branchCode,
@@ -365,24 +429,39 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
   );
 
   const handleEndDay = useCallback(
-    async (
-      closingBalance: number,
-      expectedAmount: number = 0,
-      difference: number = 0,
-      notes: string = "Cash verified",
-    ) => {
+    async (closingData: {
+      cash_amount: number;
+      card_amount: number;
+      upi_amount: number;
+      cash_expected: number;
+      card_expected: number;
+      upi_expected: number;
+      cash_difference: number;
+      card_difference: number;
+      upi_difference: number;
+      notes?: string;
+    }) => {
       try {
         if (!activeSession) {
           toast.error("No active session found.");
           return;
         }
+        const totalClosing =
+          closingData.cash_amount +
+          closingData.card_amount +
+          closingData.upi_amount;
+        const totalExpected =
+          closingData.cash_expected +
+          closingData.card_expected +
+          closingData.upi_expected;
+
         const reqData = {
-          closing_amount: closingBalance,
-          expected_amount: expectedAmount,
-          difference: difference,
+          ...closingData,
+          closing_amount: totalClosing,
+          expected_amount: totalExpected,
+          difference: totalClosing - totalExpected,
           terminal_id: activeSession.terminal_id,
           shift_id: activeSession.shift_id,
-          notes: notes,
         };
         const res = (window as any).electron?.ipcRenderer?.invoke
           ? await (window as any).electron.ipcRenderer.invoke(
@@ -397,9 +476,10 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
         if (res?.success) {
           setShowEndDayModal(false);
           toast.success("Day ended successfully!");
+
           setActiveSession(null);
           setForceEndDay(false);
-          setIsDayEndedForToday(true);
+          // setIsDayEndedForToday(wasOpenedToday);
           onLogoutProp();
         } else {
           toast.error("Failed to end day: " + (res?.error || "Unknown error"));
@@ -455,6 +535,12 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
   );
 
   const handleMenuClick = async (item: any) => {
+    if (isSyncActive) {
+      toast.error(
+        "Sync in progress. Please wait until synchronization completes.",
+      );
+      return;
+    }
     if (forceEndDay && item.path !== "/sync-dashboard") {
       toast.error("Please end the previous day's session first.");
       setShowEndDayModal(true);
@@ -464,14 +550,6 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
       (!activeSession || activeSession.status?.toLowerCase() !== "open") &&
       (item.path === "/pos" || item.path === "/b2b-sale")
     ) {
-      if (isDayEndedForToday) {
-        showDialog(
-          "Day has already been ended for today. You cannot start a new sale.",
-          "error",
-          "Day Ended",
-        );
-        return;
-      }
       toast.error("Please start the day before starting a sale.");
       setShowStartDayModal(true);
       return;
@@ -521,8 +599,14 @@ export function useMainMenuLogic(onLogoutProp: () => void) {
     fyCode,
     userId,
     userName,
+    userRole,
     forceEndDay,
     syncStatus,
+    bgSyncStatus,
+    isSyncing,
+    isMasterSyncing,
+    masterSyncLabel,
+    isSyncActive,
     isServerOnline,
     isNetworkOnline,
     setShowEndDayModal,

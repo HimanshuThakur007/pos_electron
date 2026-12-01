@@ -90,6 +90,13 @@ const posApi = {
   },
 
   /**
+   * Check central server online health status via Node (bypasses CORS)
+   */
+  checkServerOnline() {
+    return ipcRenderer.invoke("check-server-online");
+  },
+
+  /**
    * Get local database size
    */
   getDbSize() {
@@ -171,6 +178,34 @@ const posApi = {
   },
 
   /**
+   * Get total OTPs count
+   */
+  getOtpCount() {
+    return ipcRenderer.invoke("get-otp-count");
+  },
+
+  /**
+   * Get EDC config from SQLite
+   */
+  getEdcConfig(branchCode, terminalCode) {
+    return ipcRenderer.invoke("get-edc-config", branchCode, terminalCode);
+  },
+
+  /**
+   * Get all EDC configs from SQLite
+   */
+  getAllEdcConfigs() {
+    return ipcRenderer.invoke("get-all-edc-configs");
+  },
+
+  /**
+   * Get total EDC count
+   */
+  getEdcCount(branchCode) {
+    return ipcRenderer.invoke("get-edc-count", branchCode);
+  },
+
+  /**
    * Get branch details by code
    */
   getBranchByCode(branchCode) {
@@ -203,6 +238,20 @@ const posApi = {
    */
   syncBranches(isManual = true) {
     return ipcRenderer.invoke("sync-branches", isManual);
+  },
+
+  /**
+   * Trigger manual OTPs sync
+   */
+  syncOtps(isManual = true) {
+    return ipcRenderer.invoke("sync-otps", isManual);
+  },
+
+  /**
+   * Trigger manual EDC sync
+   */
+  syncEdc(branchCode, isManual = true) {
+    return ipcRenderer.invoke("sync-edc", branchCode, isManual);
   },
 
   /**
@@ -314,11 +363,11 @@ const posApi = {
   //   return ipcRenderer.invoke("print-receipt", htmlContent);
   // }
 
-  printReceipt(htmlContent) {
-    if (!htmlContent || typeof htmlContent !== "string") {
-      return Promise.reject(new Error("Invalid HTML content"));
+  printReceipt(data) {
+    if (typeof data === "string") {
+      return Promise.reject(new Error("HTML printing is removed. Use raw receipt data."));
     }
-    return ipcRenderer.invoke("print-receipt", htmlContent);
+    return ipcRenderer.invoke("print-escpos-receipt", data);
   },
 
   /**
@@ -330,6 +379,13 @@ const posApi = {
       return Promise.reject(new Error("Invalid receipt data"));
     }
     return ipcRenderer.invoke("print-escpos-receipt", data);
+  },
+
+  /**
+   * Get the active system default printer name
+   */
+  getDefaultPrinter() {
+    return ipcRenderer.invoke("get-default-printer");
   },
 
   /**
@@ -417,6 +473,20 @@ const posApi = {
   offlineLogin(credentials) {
     return ipcRenderer.invoke("offline-login", credentials);
   },
+
+  /**
+   * Verify OTP offline against local SQLite DB
+   */
+  verifyOfflineOtp(data) {
+    return ipcRenderer.invoke("verify-offline-otp", data);
+  },
+
+  /**
+   * Check if offline OTP was already used today
+   */
+  checkOfflineOtpUsed(data) {
+    return ipcRenderer.invoke("check-offline-otp-used", data);
+  },
   cacheUserLogin(data) {
     if (!data || !data.email || !data.password || !data.payload) {
       return Promise.reject(
@@ -426,6 +496,13 @@ const posApi = {
       );
     }
     return ipcRenderer.invoke("cache-user-login", data);
+  },
+
+  /**
+   * Update the session token in the main process
+   */
+  updateSessionToken(newToken) {
+    return ipcRenderer.invoke("update-session-token", newToken);
   },
 
   /**
@@ -449,7 +526,73 @@ const posApi = {
   chatbotQuery(text) {
     return ipcRenderer.invoke("chatbot-query", text);
   },
+
+  /**
+   * Get app version
+   */
+  getAppVersion() {
+    return ipcRenderer.invoke("get-app-version");
+  },
+
+  /**
+   * Check for updates manually
+   */
+  checkForUpdates() {
+    return ipcRenderer.invoke("check-for-updates");
+  },
+
+  /**
+   * Install downloaded update and restart app
+   */
+  installUpdate() {
+    return ipcRenderer.invoke("install-update");
+  },
+
+  /**
+   * Listen for updater status events
+   */
+  onUpdateStatus(callback) {
+    const subscription = (_event, payload) => callback(payload);
+    ipcRenderer.on("updater-status", subscription);
+    return () => ipcRenderer.removeListener("updater-status", subscription);
+  },
+
+  /**
+   * Trigger hourly sales summary sync manually
+   */
+  triggerHourlySummarySync(payload) {
+    return ipcRenderer.invoke("trigger-hourly-summary-sync", payload);
+  },
+
+  /**
+   * Get local hourly summary data
+   */
+  getHourlySummaryData(payload) {
+    return ipcRenderer.invoke("get-hourly-summary-data", payload);
+  },
+
+  /**
+   * Get app setting from SQLite
+   */
+  getAppSetting(key) {
+    return ipcRenderer.invoke("get-app-setting", key);
+  },
+
+  /**
+   * Save app setting to SQLite
+   */
+  saveAppSetting(key, value) {
+    return ipcRenderer.invoke("save-app-setting", key, value);
+  },
+
+  /**
+   * Open OS Date and Time Settings
+   */
+  openDateTimeSettings() {
+    return ipcRenderer.invoke("open-date-time-settings");
+  },
 };
 
 // Expose API safely & immutably
 contextBridge.exposeInMainWorld("posApi", Object.freeze(posApi));
+

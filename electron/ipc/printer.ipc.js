@@ -1,11 +1,10 @@
 import { ipcMain } from "electron";
-import { printReceiptHtml } from "../services/printer.service.js";
+import { getThermalOrDefaultPrinter } from "../services/escpos.service.js";
 
-
-ipcMain.handle("print-receipt", async (event, htmlContent) => {
+ipcMain.handle("get-default-printer", async () => {
   try {
-    const result = await printReceiptHtml(htmlContent);
-    return result;
+    const printer = await getThermalOrDefaultPrinter();
+    return { status: "success", printer: printer?.name || "Unknown Printer" };
   } catch (error) {
     return { status: "error", message: error.message };
   }

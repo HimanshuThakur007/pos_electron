@@ -3,7 +3,10 @@ import fs from "fs";
 import path from "path";
 import { updateLicenseStatus } from "../services/sync.js";
 import { API_BASE_URL2 } from "../config.js";
-import { getLoginSession } from "../repositories/session.sqlite.repo.js";
+import {
+  getLoginSession,
+  updateSessionToken as updateRepoToken,
+} from "../repositories/session.sqlite.repo.js";
 
 const getLicensePath = () => {
   return path.join(app.getPath("userData"), "pos_license.key");
@@ -77,6 +80,17 @@ ipcMain.handle("remove-license", async () => {
     return true;
   } catch (error) {
     console.error("❌ Failed to remove license file:", error);
+    return false;
+  }
+});
+
+ipcMain.handle("update-session-token", async (_, newToken) => {
+  try {
+    updateRepoToken(newToken);
+    console.log("✅ Session token updated in main process.");
+    return true;
+  } catch (error) {
+    console.error("❌ Failed to update session token in main process:", error);
     return false;
   }
 });

@@ -136,6 +136,9 @@ async function runSync() {
         try {
           const closePayload = {
             closing_amount: shift.closing_amount,
+            cash_amount: shift.cash_amount || 0,
+            card_amount: shift.card_amount || 0,
+            upi_amount: shift.upi_amount || 0,
             notes: shift.notes || "Cash verified and closed successfully",
           };
           console.log("📤 Close Shift Payload:", JSON.stringify(closePayload));

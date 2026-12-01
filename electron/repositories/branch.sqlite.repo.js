@@ -158,11 +158,20 @@ export const getBranchByCodeSqlite = (branchCode) => {
       .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
       .get(TABLE_NAME);
     if (!tableExists) return null;
+
+    const pragma = db.prepare(`PRAGMA table_info(${TABLE_NAME})`).all();
+    const colNames = pragma.map((p) => p.name.toLowerCase());
+
+    let colName = "branchcode";
+    if (colNames.includes("branchcode")) {
+      colName = pragma.find((p) => p.name.toLowerCase() === "branchcode").name;
+    } else if (colNames.includes("branch_code")) {
+      colName = pragma.find((p) => p.name.toLowerCase() === "branch_code").name;
+    }
+
     return db
-      .prepare(
-        `SELECT * FROM ${TABLE_NAME} WHERE branchCode = ? OR Branch_Code = ?`,
-      )
-      .get(branchCode, branchCode);
+      .prepare(`SELECT * FROM ${TABLE_NAME} WHERE "${colName}" = ? LIMIT 1`)
+      .get(branchCode);
   } catch (err) {
     console.error("❌ SQLite Get Branch by Code Error:", err.message);
     return null;

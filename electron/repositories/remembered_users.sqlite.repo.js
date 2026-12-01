@@ -27,14 +27,12 @@ const initRememberedUsersTable = () => {
         "SELECT email, last_used_at FROM remembered_users ORDER BY last_used_at DESC",
       )
       .all();
-    console.log("Repo Init: Current remembered_users in table:", rows);
   } catch (e) {
     console.error("Repo Init: Failed to read remembered_users table.", e);
   }
 };
 
 const saveRememberedUser = async (email, password) => {
-  console.log(`Repo: Attempting to save/update user: ${email}`);
   const encryptedPassword = await encrypt(password);
   if (!encryptedPassword) {
     throw new Error("Failed to encrypt password.");
@@ -43,7 +41,6 @@ const saveRememberedUser = async (email, password) => {
     "INSERT OR REPLACE INTO remembered_users (email, password, last_used_at) VALUES (?, ?, datetime('now'))",
   );
   stmt.run(email, encryptedPassword);
-  console.log(`Repo: Successfully saved/updated user: ${email}`);
 };
 
 const getRememberedUsers = () => {
@@ -51,7 +48,6 @@ const getRememberedUsers = () => {
     "SELECT email FROM remembered_users ORDER BY last_used_at DESC",
   );
   const rows = stmt.all();
-  console.log("Repo: Found remembered user rows:", rows);
   return rows.map((row) => row.email);
 };
 

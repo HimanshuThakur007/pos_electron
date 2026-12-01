@@ -1,6 +1,6 @@
-import { ipcMain } from "electron";
-import { checkConnection as checkMysqlConnection } from "../database/mysql.js";
+import { app, ipcMain, shell } from "electron";
 import { checkConnection as checkSqliteConnection } from "../database/sqlite.js";
+import { isServerOnline } from "../utils/network.js";
 import {
   getLastSyncLogSqlite,
   clearStockSqlite,
@@ -14,9 +14,10 @@ import { clearTransactionsSqlite } from "../repositories/transaction.sqlite.repo
 import { clearInvoicesSqlite } from "../repositories/invoice.sqlite.repo.js";
 import { triggerSync } from "../services/backgroundSync.js";
 import { clearTerminalSessionsSqlite } from "../repositories/terminal_session.sqlite.repo.js";
+import { checkForUpdatesManually, quitAndInstallUpdate } from "../services/updater.service.js";
 
 ipcMain.handle("check-db-connection", async (_, branchCode) => {
-  const mysql = await checkMysqlConnection();
+  const mysql = false;
   const sqlite = await checkSqliteConnection();
   const lastSync = getLastSyncLogSqlite();
   const itemCount = getItemCountSqlite();
@@ -35,6 +36,10 @@ ipcMain.handle("check-db-connection", async (_, branchCode) => {
   };
 });
 
+ipcMain.handle("check-server-online", async () => {
+  return await isServerOnline();
+});
+
 ipcMain.handle("reset-database", async (_, fy_code) => {
   try {
     clearStockSqlite();
@@ -47,3 +52,31 @@ ipcMain.handle("reset-database", async (_, fy_code) => {
     return { status: "error", message: err.message };
   }
 });
+
+ipcMain.handle("get-app-version", () => {
+  return app.getVersion();
+});
+
+ipcMain.handle("check-for-updates", async () => {
+  return await checkForUpdatesManually();
+});
+
+ipcMain.handle("install-update", () => {
+  quitAndInstallUpdate();
+  return { status: "success" };
+});
+
+ipcMain.handle("open-date-time-settings", async () => {
+  try {
+    if (process.platform === "win32") {
+      shell.openExternal("ms-settings:dateandtime");
+    } else if (process.platform === "darwin") {
+      shell.openExternal("x-apple.systempreferences:com.apple.preference.datetime");
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+

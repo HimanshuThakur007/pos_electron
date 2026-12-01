@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   Monitor,
   Home,
@@ -16,10 +16,13 @@ import {
   CheckCircle2,
   AlertCircle,
   Activity,
+  X,
+  Download,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import mLogo from "../../assets/M_LOGO.png";
+import mLogo from "../../assets/images/M_LOGO.png";
 import SystemHealthModal from "../modals/SystemHealthModal";
+import { useAutoUpdateNotifier } from "../../hooks/useAutoUpdateNotifier";
 // import { POS_UI_VARIANTS } from "../../uiRegistry";
 
 interface ClassicPOSHeaderProps {
@@ -47,6 +50,7 @@ interface ClassicPOSHeaderProps {
   manualMode?: string;
   setManualMode?: (mode: string) => void;
   isB2B?: boolean;
+  isSaleReturn?: boolean;
   onEndDayClick?: () => void;
   isSyncDashboard?: boolean;
   isMainMenu?: boolean;
@@ -81,6 +85,7 @@ export default function ClassicPOSHeader({
   manualMode,
   setManualMode,
   isB2B,
+  isSaleReturn,
   onEndDayClick,
   isSyncDashboard,
   isMainMenu,
@@ -88,16 +93,39 @@ export default function ClassicPOSHeader({
   syncMetrics,
 }: ClassicPOSHeaderProps) {
   const [showHealthModal, setShowHealthModal] = useState(false);
-  // const location = useLocation();
+  const { updateReady, updateVersion, installUpdate } = useAutoUpdateNotifier();
+  const [internalTime, setInternalTime] = useState(new Date());
+
+  useEffect(() => {
+    if (!time && !now) {
+      const timer = setInterval(() => setInternalTime(new Date()), 1000);
+      return () => clearInterval(timer);
+    }
+  }, [time, now]);
+
   const navigate = useNavigate();
   const goDashboard = () => navigate("/");
 
-  const branchName = propBranchName || user?.branchName || "Market99";
-  const branchCode = propBranchCode || user?.branchCode || "POS-001";
+  const branchName =
+    propBranchName || user?.branchName || localStorage.getItem("branch_name") || "Rohini City Center";
+  const branchCode =
+    propBranchCode || user?.branchCode || localStorage.getItem("branch_code") || "5003";
+  const terminalCode =
+    user?.terminalCode ||
+    localStorage.getItem("terminal_code") ||
+    localStorage.getItem("ofline_terminal") ||
+    "A";
   const userName = propUserName || user?.userName || "Cashier";
   const finYear = propFinYear || user?.fin_year || user?.fy_code || "";
 
-  const currentTime = time || now;
+  const branchDisplayName =
+    branchName && branchCode && !branchName.endsWith(`-${branchCode}`)
+      ? `${branchName}-${branchCode}`
+      : branchName || branchCode || "Rohini City Center-5003";
+
+  const rawTime = time || now || internalTime;
+  const currentTime =
+    rawTime instanceof Date ? rawTime : new Date(rawTime || Date.now());
 
   const isOnline =
     isServerOnline !== undefined
@@ -115,8 +143,29 @@ export default function ClassicPOSHeader({
   };
 
   return (
-    <header className="bg-[#0B1120] border-b border-slate-800 shadow-sm select-none w-full z-50 shrink-0">
-      <div className="flex items-center justify-between px-4 py-2.5">
+    <>
+      {/* Background Update Ready Banner */}
+      {updateReady && (
+        <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white px-4 py-1.5 flex items-center justify-between text-xs font-bold shadow-md border-b border-emerald-500 z-50">
+          <div className="flex items-center gap-2">
+            <span className="text-sm">✨</span>
+            <span>
+              A new software update {updateVersion ? `(v${updateVersion})` : ""} has been downloaded in the background and is ready to install!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={installUpdate}
+            className="px-3 py-1 bg-white text-emerald-900 font-black text-xs rounded-md hover:bg-emerald-50 active:scale-95 transition-all shadow-xs cursor-pointer flex items-center gap-1.5"
+          >
+            <Download size={13} />
+            <span>Restart & Update Now</span>
+          </button>
+        </div>
+      )}
+
+      <header className="bg-[#0B1120] border-b border-slate-800 shadow-sm select-none w-full z-50 shrink-0">
+        <div className="flex items-center justify-between px-4 py-2.5">
         {/* LEFT: Logo & Metadata */}
         <div className="flex items-center gap-4">
           {/* Logo */}
@@ -146,7 +195,7 @@ export default function ClassicPOSHeader({
           )}
 
           {/* End Day */}
-          {!isSyncDashboard && (
+          {onEndDayClick && (
             <button
               onClick={onEndDayClick}
               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-500 hover:bg-amber-500 hover:text-white transition-colors"
@@ -175,15 +224,15 @@ export default function ClassicPOSHeader({
 
           {/* Metadata (Hidden on very small screens, falls back to bottom row) */}
           <div className="hidden lg:flex items-center gap-4 text-xs font-medium text-slate-400">
-            <div className="flex items-center gap-1.5" title="Branch">
+            <div className="flex items-center gap-1.5" title="Branch & Code">
               <Store size={14} className="text-slate-500" />
-              <span className="max-w-[150px] truncate text-slate-300">
-                {branchName}
+              <span className="max-w-[220px] truncate text-slate-300 font-semibold">
+                {branchDisplayName}
               </span>
             </div>
             <div className="flex items-center gap-1.5" title="Terminal">
               <MonitorSmartphone size={14} className="text-slate-500" />
-              <span className="text-slate-300">{branchCode}</span>
+              <span className="text-slate-300 font-semibold">Terminal: {terminalCode}</span>
             </div>
             <div
               className="flex items-center gap-1.5 bg-slate-800/50 px-2 py-1 rounded border border-slate-700/50"
@@ -217,12 +266,18 @@ export default function ClassicPOSHeader({
           ) : isMainMenu ? null : (
             <div
               className={`flex items-center px-2 py-1 rounded border text-[10px] font-bold uppercase tracking-widest ${
-                isB2B
-                  ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
-                  : "bg-blue-500/10 border-blue-500/20 text-blue-400"
+                isSaleReturn
+                  ? "bg-rose-500/10 border-rose-500/20 text-rose-400"
+                  : isB2B
+                    ? "bg-amber-500/10 border-amber-500/20 text-amber-400"
+                    : "bg-blue-500/10 border-blue-500/20 text-blue-400"
               }`}
             >
-              {isB2B ? "B2B Sale" : "Sale Billing"}
+              {isSaleReturn
+                ? "Sale Return"
+                : isB2B
+                  ? "B2B Sale"
+                  : "Sale Billing"}
             </div>
           )}
 
@@ -341,21 +396,34 @@ export default function ClassicPOSHeader({
               </span>
             </button>
 
-            {/* Display Toggle */}
+            {/* Display Toggle / Cancel Button */}
             {!isSyncDashboard && !isMainMenu && (
               <button
                 onClick={openCustomerDisplay}
-                className={`p-1.5 rounded transition-colors border ${
-                  displayConnected
-                    ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400 hover:bg-emerald-500/20"
-                    : displayWindow
-                      ? "bg-amber-500/10 border-amber-500/20 text-amber-400 hover:bg-amber-500/20"
+                className={`px-2 py-1 rounded transition-all border flex items-center gap-1.5 cursor-pointer ${
+                  displayWindow
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-rose-500/20 hover:border-rose-500/30 hover:text-rose-400 group"
+                    : displayConnected
+                      ? "bg-blue-500/10 border-blue-500/20 text-blue-400 hover:bg-blue-500/20"
                       : "bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700 hover:text-slate-200"
                 }`}
-                title="Customer Display"
+                title={
+                  displayWindow
+                    ? "Click to Close / Cancel Customer Display"
+                    : "Click to Open Customer Display"
+                }
                 type="button"
               >
-                <Monitor size={16} />
+                <Monitor size={15} />
+                <span className="text-[10px] font-bold hidden md:inline">
+                  {displayWindow ? "Display ON" : "Display OFF"}
+                </span>
+                {displayWindow && (
+                  <X
+                    size={12}
+                    className="shrink-0 text-emerald-400 group-hover:text-rose-400 transition-colors"
+                  />
+                )}
               </button>
             )}
 
@@ -393,13 +461,13 @@ export default function ClassicPOSHeader({
       {/* Mobile/Tablet Fallback Row (Hidden on LG and above) */}
       <div className="lg:hidden flex items-center justify-between px-4 py-2 border-t border-slate-800/50 bg-[#0F172A]">
         <div className="flex items-center gap-4 text-xs font-medium text-slate-400 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1.5 shrink-0" title="Branch">
+          <div className="flex items-center gap-1.5 shrink-0" title="Branch & Code">
             <Store size={12} className="text-slate-500" />
-            <span className="text-slate-300">{branchName}</span>
+            <span className="text-slate-300 font-semibold">{branchDisplayName}</span>
           </div>
           <div className="flex items-center gap-1.5 shrink-0" title="Terminal">
             <MonitorSmartphone size={12} className="text-slate-500" />
-            <span className="text-slate-300">{branchCode}</span>
+            <span className="text-slate-300 font-semibold">Terminal: {terminalCode}</span>
           </div>
           <div
             className="flex items-center gap-1.5 shrink-0 bg-slate-800/50 px-2 py-0.5 rounded border border-slate-700/50"
@@ -431,5 +499,6 @@ export default function ClassicPOSHeader({
         isNetworkOnline={isNetworkOnline}
       />
     </header>
+    </>
   );
 }

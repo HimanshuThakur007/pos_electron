@@ -1,8 +1,5 @@
 import { useCallback } from "react";
-import { useAuth } from "../context/AuthContext";
-
-const API_BASE_URL =
-  (window as any).posApi?.apiBaseUrl2 || "https://market99.tech/api/";
+import { useAuth } from "../core/context/AuthContext";
 
 export function useApi() {
   const { token, logout } = useAuth();
@@ -24,8 +21,44 @@ export function useApi() {
       }
       headers.set("Accept", "application/json");
 
+      if (endpoint === "login" || endpoint.endsWith("/login")) {
+        if (!headers.has("X-Client-Type")) {
+          headers.set("X-Client-Type", "desktop");
+        }
+        if (!headers.has("X-Client-Key")) {
+          headers.set(
+            "X-Client-Key",
+            "e6f94f81aef60f7230addc820a4218fa50796074a8224d2ad1d9e0b90c8cb5c8",
+          );
+        }
+        if (options.body && typeof options.body === "string") {
+          try {
+            const parsedBody = JSON.parse(options.body);
+            if (!parsedBody["terminal_fingerprint"]) {
+              const deviceId = await (window as any).posApi?.getDeviceId?.();
+              if (deviceId) {
+                parsedBody["terminal_fingerprint"] = deviceId;
+                options.body = JSON.stringify(parsedBody);
+              }
+            }
+          } catch {
+            // Ignore if body is not valid JSON
+          }
+        }
+      }
+
       try {
-        const response = await fetch(`${API_BASE_URL}/${endpoint}`, {
+        const rawBaseUrl =
+          (window as any).posApi?.apiBaseUrl2 ||
+          (window as any).posApi?.apiBaseUrl ||
+          "https://api.market99pos.com/api";
+        const cleanBaseUrl = rawBaseUrl.endsWith("/")
+          ? rawBaseUrl.slice(0, -1)
+          : rawBaseUrl;
+        const cleanEndpoint = endpoint.startsWith("/")
+          ? endpoint.slice(1)
+          : endpoint;
+        const response = await fetch(`${cleanBaseUrl}/${cleanEndpoint}`, {
           ...options,
           headers,
         });
@@ -64,8 +97,24 @@ export function useApi() {
   const get = useCallback(
     <T>(
       endpoint: string,
+      params?: any,
+      customToken?: string,
+      headers?: HeadersInit,
     ): Promise<{ data?: T; error?: string; status?: number }> => {
-      return apiFetch(endpoint, { method: "GET" });
+      let url = endpoint;
+      if (params && typeof params === "object") {
+        const queryParams = new URLSearchParams();
+        Object.keys(params).forEach((key) => {
+          if (params[key] !== undefined && params[key] !== null) {
+            queryParams.append(key, String(params[key]));
+          }
+        });
+        const queryString = queryParams.toString();
+        if (queryString) {
+          url += (url.includes("?") ? "&" : "?") + queryString;
+        }
+      }
+      return apiFetch(url, { method: "GET", headers }, customToken);
     },
     [apiFetch],
   );
@@ -75,11 +124,13 @@ export function useApi() {
       endpoint: string,
       body: any,
       customToken?: string,
+      headers?: HeadersInit,
     ): Promise<{ data?: T; error?: string; status?: number }> => {
       return apiFetch(
         endpoint,
         {
           method: "POST",
+          headers,
           body: JSON.stringify(body),
         },
         customToken,
@@ -93,11 +144,13 @@ export function useApi() {
       endpoint: string,
       body: any,
       customToken?: string,
+      headers?: HeadersInit,
     ): Promise<{ data?: T; error?: string; status?: number }> => {
       return apiFetch(
         endpoint,
         {
           method: "PUT",
+          headers,
           body: JSON.stringify(body),
         },
         customToken,

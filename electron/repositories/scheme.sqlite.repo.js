@@ -193,11 +193,11 @@ export const getSchemesSqlite = () => {
     }
 
     const rows = db.prepare(query).all();
-    console.log("🔗 Joined Scheme Data (first 5):", rows.slice(0, 5));
-    console.log(
-      `📊 Fetched Schemes Data (${rows.length} rows). Sample:`,
-      rows.slice(0, 2),
-    );
+    // console.log("🔗 Joined Scheme Data (first 5):", rows.slice(0, 5));
+    // console.log(
+    //   `📊 Fetched Schemes Data (${rows.length} rows). Sample:`,
+    //   rows.slice(0, 2),
+    // );
     return rows;
   } catch (err) {
     console.error("❌ SQLite Get Schemes Error:", err.message);

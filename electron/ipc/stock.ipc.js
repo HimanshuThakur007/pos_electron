@@ -32,8 +32,16 @@ ipcMain.handle("sync-stock", async (event, branchCode, isManual = true) => {
   // }
 
   try {
-    await syncStockData(branchCode, isManual);
-    return { status: "success" };
+    const res = await syncStockData(branchCode, isManual);
+    if (res && res.success === false) {
+      let msg = "Failed to sync stock";
+      if (res.reason === "unlicensed") msg = "Application is not licensed";
+      if (res.reason === "no_branch_code") msg = "No branch code provided";
+      if (res.reason === "previous_day_end_pending")
+        msg = "Previous day end is pending for this branch";
+      return { status: "error", message: msg };
+    }
+    return { status: "success", data: res };
   } catch (err) {
     console.error("Manual sync error:", err);
     return { status: "error", message: err.message };

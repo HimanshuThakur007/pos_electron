@@ -53,14 +53,25 @@ declare global {
       deleteHeldSale: (id: number) => Promise<{ status: string }>;
       getPendingSyncCount: (fy_code: string) => Promise<number>;
       getDbSize: () => Promise<number>;
+      checkServerOnline?: () => Promise<boolean>;
       syncSpecificTransaction: (
         bill_no: string,
         fy_code: string,
       ) => Promise<{ status: string; message?: string }>;
+      printEscposReceipt?: (data: any) => Promise<{ status: string; duration?: string; printerName?: string; message?: string }>;
       printReceipt: (
         htmlContent: string,
       ) => Promise<{ status: string; message?: string }>;
+      getDefaultPrinter: () => Promise<{ status: string; printer?: string; message?: string }>;
       validateGst: (gstin: string) => Promise<any>;
+      getAppVersion: () => Promise<string>;
+      checkForUpdates: () => Promise<{ status: string; updateAvailable?: boolean; version?: string; releaseNotes?: string; message?: string }>;
+      installUpdate: () => Promise<{ status: string }>;
+      onUpdateStatus: (callback: (payload: { event: string; version?: string; percent?: number; message?: string }) => void) => () => void;
+      getAppSetting: (key: string) => Promise<string | null>;
+      saveAppSetting: (key: string, value: string) => Promise<boolean>;
+      openDateTimeSettings?: () => Promise<{ success: boolean; error?: string }>;
     };
   }
 }
+

@@ -34,6 +34,13 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
   const [syncingIds, setSyncingIds] = useState<Set<number>>(new Set());
   const [isBulkSyncing, setIsBulkSyncing] = useState(false);
 
+  // Filter out failed transactions so only processing/pending/active data is shown
+  const displayTransactions = useMemo(() => {
+    return (transactions || []).filter(
+      (tx) => tx.sync_status !== -1 && tx.status !== "failed" && tx.status !== "FAILED"
+    );
+  }, [transactions]);
+
   const stats = useMemo(() => {
     let b2b = 0;
     let b2c = 0;
@@ -42,7 +49,7 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
     let totalQty = 0;
     const byBranch: Record<string, { amount: number; count: number }> = {};
 
-    transactions.forEach((tx) => {
+    displayTransactions.forEach((tx) => {
       const amount = tx.grand_total || 0;
       totalQty += tx.total_qty || 0;
 
@@ -69,10 +76,10 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
       b2cCount,
       byBranch,
       total: b2b + b2c,
-      txCount: transactions.length,
+      txCount: displayTransactions.length,
       totalQty,
     };
-  }, [transactions]);
+  }, [displayTransactions]);
 
   useEffect(() => {
     if (!show) {
@@ -82,7 +89,7 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
-      const allIds = new Set(transactions.map((tx) => tx.id));
+      const allIds = new Set(displayTransactions.map((tx) => tx.id));
       setSelectedIds(allIds);
     } else {
       setSelectedIds(new Set());
@@ -131,7 +138,7 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
           <div
             className={`flex-1 overflow-auto p-6 ${theme === "dark" ? "bg-slate-900" : "bg-slate-50"}`}
           >
-            {transactions.length === 0 ? (
+            {displayTransactions.length === 0 ? (
               <div
                 className={`text-center py-12 ${theme === "dark" ? "text-slate-500" : "text-slate-400"}`}
               >
@@ -335,10 +342,10 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
                           className="rounded border-slate-400"
                           onChange={handleSelectAll}
                           checked={
-                            transactions.length > 0 &&
-                            selectedIds.size === transactions.length
+                            displayTransactions.length > 0 &&
+                            selectedIds.size === displayTransactions.length
                           }
-                          disabled={transactions.length === 0}
+                          disabled={displayTransactions.length === 0}
                         />
                       ),
                       align: "center",
@@ -362,7 +369,7 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {transactions.map((tx) => (
+                {displayTransactions.map((tx) => (
                   <tr
                     key={tx.id}
                     className={`border-b last:border-0 ${theme === "dark" ? "border-slate-800 hover:bg-slate-800/50" : "border-slate-50 hover:bg-slate-50"}`}
@@ -461,7 +468,7 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
                     </td>
                   </tr>
                 ))}
-                {transactions.length === 0 && (
+                {displayTransactions.length === 0 && (
                   <tr>
                     <td
                       colSpan={8}
@@ -488,9 +495,9 @@ const TransactionsModal: React.FC<TransactionsModalProps> = ({
                   setIsBulkSyncing(true);
                   try {
                     const allWereSelected =
-                      transactions.length > 0 &&
-                      selectedIds.size === transactions.length;
-                    const selectedTxs = transactions.filter((tx) =>
+                      displayTransactions.length > 0 &&
+                      selectedIds.size === displayTransactions.length;
+                    const selectedTxs = displayTransactions.filter((tx) =>
                       selectedIds.has(tx.id),
                     );
                     const results = await Promise.allSettled(

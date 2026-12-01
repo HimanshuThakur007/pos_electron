@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useRef } from "react";
-import { type CartItem } from "../utils/posUtils";
+import { type CartItem } from "../core/utils/posUtils";
 // import toast from "react-hot-toast";
 
 interface UsePosKeyboardProps {

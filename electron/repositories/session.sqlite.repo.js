@@ -35,22 +35,10 @@ export const initSessionTable = () => {
     const rowCount = db
       .prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`)
       .get();
-    console.log(`✅ Session Table Initialized. Rows: ${rowCount.count}`);
 
     const rows = db.prepare(`SELECT * FROM ${TABLE_NAME}`).all();
-    console.log("💾 Current Session Data:", rows);
 
     const userDataPath = getUserDataSessionPath();
-    if (userDataPath && fs.existsSync(userDataPath)) {
-      console.log("📂 Backup Session Config Found (UserData):", userDataPath);
-    }
-
-    if (fs.existsSync(LOCAL_SESSION_FILE_PATH)) {
-      console.log(
-        "📂 Backup Session Config Found (Local):",
-        LOCAL_SESSION_FILE_PATH,
-      );
-    }
   } catch (err) {
     console.error("❌ Init Session Table Error:", err.message);
   }
@@ -61,7 +49,6 @@ export const setSessionValue = (key, value) => {
     db.prepare(
       `INSERT OR REPLACE INTO ${TABLE_NAME} (key, value) VALUES (?, ?)`,
     ).run(key, String(value));
-    console.log(`✅ Session Persisted: ${key}=${value}`);
   } catch (err) {
     console.error(`❌ Set Session Value Error (${key}):`, err.message);
   }
@@ -92,15 +79,15 @@ export const getSessionCount = () => {
 };
 
 export const saveLoginSession = (details) => {
-  console.log("📥 Saving Login Session with details:", details);
   if (!details) {
     console.error("❌ Cannot save empty session details");
     return false;
   }
 
-  // Ensure token is explicitly available in the object
+  // Ensure terminal_code and token are explicitly mapped from payload keys
   const sessionData = {
     ...details,
+    terminal_code: details.ofline_terminal || details.terminal_code || "",
     token: details.token || details.auth_token || "",
   };
 
@@ -121,28 +108,28 @@ export const saveLoginSession = (details) => {
       }
     });
     saveTx();
-    console.log(`✅ Login Session & Token Updated (SQLite)`);
     isSaved = true;
   } catch (err) {
     console.error("❌ Save Login Session (SQLite) Error:", err.message);
   }
 
-  // 2. Save to Backup File (Config)
+  // 2. Save to local project file (for development/debugging)
   try {
     fs.writeFileSync(LOCAL_SESSION_FILE_PATH, value);
-    console.log(`✅ Login Session Backed up to Local Config`);
   } catch (err) {
     console.error("❌ Save Local Session Error:", err.message);
   }
 
+  // 3. Save to user data directory (primary file for packaged app)
   try {
     const userDataPath = getUserDataSessionPath();
     if (userDataPath) {
       fs.writeFileSync(userDataPath, value);
-      console.log(`✅ Login Session Backed up to UserData Config`);
     }
   } catch (err) {
-    console.error("❌ Save UserData Session Error:", err.message);
+    // This might fail in dev if app is not properly initialized, which is okay
+    // as long as the local file is written.
+    console.warn("⚠️ Save UserData Session Warn:", err.message);
   }
 
   return isSaved;
@@ -156,7 +143,13 @@ export const getLoginSession = () => {
       .get();
     if (row) {
       const sessionData = JSON.parse(row.value);
-      // console.log("✅ Recovered Session from SQLite:", sessionData);
+      if (
+        sessionData &&
+        !sessionData.terminal_code &&
+        sessionData.ofline_terminal
+      ) {
+        sessionData.terminal_code = sessionData.ofline_terminal;
+      }
       return sessionData;
     }
 
@@ -169,7 +162,13 @@ export const getLoginSession = () => {
       if (userDataPath && fs.existsSync(userDataPath)) {
         const data = fs.readFileSync(userDataPath, "utf8");
         const sessionData = JSON.parse(data);
-        console.log("✅ Recovered Session from UserData Config:", sessionData);
+        if (
+          sessionData &&
+          !sessionData.terminal_code &&
+          sessionData.ofline_terminal
+        ) {
+          sessionData.terminal_code = sessionData.ofline_terminal;
+        }
         return sessionData;
       }
     } catch (fileErr) {
@@ -180,7 +179,13 @@ export const getLoginSession = () => {
       if (fs.existsSync(LOCAL_SESSION_FILE_PATH)) {
         const data = fs.readFileSync(LOCAL_SESSION_FILE_PATH, "utf8");
         const sessionData = JSON.parse(data);
-        console.log("✅ Recovered Session from Local Config:", sessionData);
+        if (
+          sessionData &&
+          !sessionData.terminal_code &&
+          sessionData.ofline_terminal
+        ) {
+          sessionData.terminal_code = sessionData.ofline_terminal;
+        }
         return sessionData;
       }
     } catch (fileErr) {
@@ -203,10 +208,23 @@ export const clearLoginSession = () => {
     if (fs.existsSync(LOCAL_SESSION_FILE_PATH)) {
       fs.unlinkSync(LOCAL_SESSION_FILE_PATH);
     }
-    console.log(`✅ Login Session & Token Cleared`);
     return true;
   } catch (err) {
     console.error("❌ Clear Login Session Error:", err.message);
     return false;
+  }
+};
+
+// This function is called when the token is refreshed by the frontend.
+// It updates the token in the current session and saves it to both SQLite and the config files.
+export const updateSessionToken = (newToken) => {
+  try {
+    const currentSession = getLoginSession();
+    if (currentSession) {
+      currentSession.token = newToken;
+      saveLoginSession(currentSession); // This function handles writing to SQLite and JSON files
+    }
+  } catch (err) {
+    console.error("❌ Update Session Token Error:", err.message);
   }
 };

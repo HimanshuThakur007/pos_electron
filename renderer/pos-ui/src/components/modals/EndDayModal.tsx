@@ -2,8 +2,11 @@ import React, { useState, useEffect } from "react";
 import {
   MdStopCircle,
   MdPointOfSale,
+  MdAccountBalanceWallet,
   MdPerson,
   MdInfoOutline,
+  MdCreditCard,
+  MdQrCode2,
 } from "react-icons/md";
 import toast from "react-hot-toast";
 
@@ -19,12 +22,18 @@ interface EndDayModalProps {
   };
   activeSession: any;
   pendingTxCount: number;
-  onEndDay: (
-    closingBalance: number,
-    expectedAmount?: number,
-    difference?: number,
-    notes?: string,
-  ) => Promise<void>;
+  onEndDay: (closingData: {
+    cash_amount: number;
+    card_amount: number;
+    upi_amount: number;
+    cash_expected: number;
+    card_expected: number;
+    upi_expected: number;
+    cash_difference: number;
+    card_difference: number;
+    upi_difference: number;
+    notes?: string;
+  }) => Promise<void>;
   onClose: () => void;
   forceEndDay?: boolean;
 }
@@ -68,7 +77,9 @@ export default function EndDayModal({
   onClose,
   forceEndDay,
 }: EndDayModalProps) {
-  const [closingBalance, setClosingBalance] = useState<string>("0");
+  const [cashInDrawer, setCashInDrawer] = useState<string>("0");
+  const [cardTotalInput, setCardTotalInput] = useState<string>("0");
+  const [upiTotalInput, setUpiTotalInput] = useState<string>("0");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [closingNotes, setClosingNotes] = useState(
     "Cash verified and closed successfully",
@@ -78,11 +89,13 @@ export default function EndDayModal({
     card: 0,
     upi: 0,
   });
-  const [isFetchingTotals, setIsFetchingTotals] = useState(false);
+  const [, setIsFetchingTotals] = useState(false);
 
   useEffect(() => {
     if (isOpen && activeSession) {
-      setClosingBalance("0");
+      setCashInDrawer("0");
+      setCardTotalInput("0");
+      setUpiTotalInput("0");
       setSessionTotals({ cash: 0, card: 0, upi: 0 });
 
       const fetchTotals = async () => {
@@ -183,6 +196,13 @@ export default function EndDayModal({
               card: cardTotal,
               upi: upiTotal,
             });
+            setCashInDrawer(
+              (Number(activeSession.opening_amount || 0) + cashTotal).toFixed(
+                2,
+              ),
+            );
+            setCardTotalInput(cardTotal.toFixed(2));
+            setUpiTotalInput(upiTotal.toFixed(2));
           }
         } catch (e) {
           console.error("Failed to calculate session totals", e);
@@ -208,11 +228,18 @@ export default function EndDayModal({
   if (!isOpen) return null;
   // console.log("Active session in EndDayModal:", activeSession);
 
-  const expectedAmount = activeSession
+  const expectedCash = activeSession
     ? Number(activeSession.opening_amount || 0) + sessionTotals.cash
     : 0;
-  const currentClosing = parseFloat(closingBalance) || 0;
-  const currentDifference = currentClosing - expectedAmount;
+
+  const cashAmount = parseFloat(cashInDrawer) || 0;
+  const cardAmount = parseFloat(cardTotalInput) || 0;
+  const upiAmount = parseFloat(upiTotalInput) || 0;
+
+  const totalClosingBalance = cashAmount + cardAmount + upiAmount;
+  const cashDifference = cashAmount - expectedCash;
+  const cardDifference = cardAmount - sessionTotals.card;
+  const upiDifference = upiAmount - sessionTotals.upi;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -226,12 +253,18 @@ export default function EndDayModal({
 
     setIsSubmitting(true);
 
-    await onEndDay(
-      currentClosing,
-      expectedAmount,
-      currentDifference,
-      closingNotes,
-    );
+    await onEndDay({
+      cash_amount: cashAmount,
+      card_amount: cardAmount,
+      upi_amount: upiAmount,
+      cash_expected: expectedCash,
+      card_expected: sessionTotals.card,
+      upi_expected: sessionTotals.upi,
+      cash_difference: cashDifference,
+      card_difference: cardDifference,
+      upi_difference: upiDifference,
+      notes: closingNotes,
+    });
     setIsSubmitting(false);
   };
 
@@ -294,98 +327,99 @@ export default function EndDayModal({
             </div>
           )}
 
-          {activeSession && (
-            <div className="bg-slate-50 rounded-lg border border-slate-200 flex flex-col shadow-sm">
-              <div className="p-3 pb-2 flex justify-between items-center">
-                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  Opening Balance
-                </span>
-                <span className="text-sm font-bold text-slate-800">
-                  ₹{Number(activeSession.opening_amount).toFixed(2)}
-                </span>
-              </div>
-              <div className="px-3 pb-3 grid grid-cols-3 gap-2">
-                <div>
-                  <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                    Cash Tx
-                  </div>
-                  <div className="text-sm font-bold text-emerald-600">
-                    {isFetchingTotals
-                      ? "..."
-                      : `₹${sessionTotals.cash.toFixed(2)}`}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                    Card Tx
-                  </div>
-                  <div className="text-sm font-bold text-blue-600">
-                    {isFetchingTotals
-                      ? "..."
-                      : `₹${sessionTotals.card.toFixed(2)}`}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[9px] font-bold text-slate-500 uppercase tracking-wider mb-0.5">
-                    UPI Tx
-                  </div>
-                  <div className="text-sm font-bold text-purple-600">
-                    {isFetchingTotals
-                      ? "..."
-                      : `₹${sessionTotals.upi.toFixed(2)}`}
-                  </div>
-                </div>
-              </div>
-              <div className="flex justify-between items-center px-3 py-2.5 border-t border-slate-200 bg-slate-200/50 rounded-b-lg">
-                <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wider">
-                  Expected Cash
-                </span>
-                <span className="text-base font-bold text-slate-900">
-                  {isFetchingTotals ? "..." : `₹${expectedAmount.toFixed(2)}`}
-                </span>
-              </div>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-              Closing Balance (₹)
-            </label>
-            <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <span className="text-slate-500 font-bold text-base">₹</span>
-              </div>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                autoFocus
-                className="block w-full pl-8 pr-3 py-2 bg-white border border-slate-300 rounded focus:outline-none focus:border-amber-500 text-lg font-bold text-slate-800 text-right"
-                placeholder="0.00"
-                value={closingBalance}
-                onChange={(e) => setClosingBalance(e.target.value)}
-                onFocus={(e) => e.target.select()}
-              />
+          <div className="space-y-2">
+            {/* Header */}
+            <div className="grid grid-cols-10 gap-3 px-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+              <div className="col-span-3">Payment Type</div>
+              <div className="col-span-2 text-right">Expected</div>
+              <div className="col-span-3 text-right">Actual</div>
+              <div className="col-span-2 text-right">Difference</div>
             </div>
 
-            {activeSession && closingBalance !== "" && !isFetchingTotals && (
-              <div className="flex justify-between items-center pt-1.5 px-1 mt-1">
-                <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                  Difference
-                </span>
-                <span
-                  className={`text-sm font-bold ${currentDifference < 0 ? "text-red-600" : currentDifference > 0 ? "text-emerald-600" : "text-slate-500"}`}
+            {/* Rows */}
+            <div className="space-y-1">
+              {[
+                {
+                  title: "Cash",
+                  icon: MdAccountBalanceWallet,
+                  value: cashInDrawer,
+                  setter: setCashInDrawer,
+                  expected: expectedCash,
+                  difference: cashDifference,
+                  color: "emerald",
+                  autoFocus: true,
+                },
+                {
+                  title: "Card",
+                  icon: MdCreditCard,
+                  value: cardTotalInput,
+                  setter: setCardTotalInput,
+                  expected: sessionTotals.card,
+                  difference: cardDifference,
+                  color: "blue",
+                },
+                {
+                  title: "UPI",
+                  icon: MdQrCode2,
+                  value: upiTotalInput,
+                  setter: setUpiTotalInput,
+                  expected: sessionTotals.upi,
+                  difference: upiDifference,
+                  color: "purple",
+                },
+              ].map((item) => (
+                <div
+                  key={item.title}
+                  className="grid grid-cols-10 gap-3 items-center bg-slate-50 p-1.5 rounded-lg border border-slate-200"
                 >
-                  {currentDifference > 0
-                    ? "+ ₹"
-                    : currentDifference < 0
-                      ? "- ₹"
-                      : "₹"}
-                  {Math.abs(currentDifference).toFixed(2)}
-                </span>
-              </div>
-            )}
+                  <div className="col-span-3 flex items-center gap-2">
+                    <item.icon size={18} className={`text-${item.color}-600`} />
+                    <span className="font-bold text-sm text-slate-700">
+                      {item.title}
+                    </span>
+                  </div>
+                  <div className="col-span-2 text-right font-medium text-sm text-slate-600">
+                    {item.expected.toFixed(2)}
+                  </div>
+                  <div className="col-span-3">
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      required
+                      autoFocus={item.autoFocus}
+                      className={`w-full px-2 py-1.5 bg-white border border-slate-300 rounded-md focus:outline-none focus:border-${item.color}-500 focus:ring-1 focus:ring-${item.color}-500 text-sm font-bold text-slate-800 text-right`}
+                      placeholder="0.00"
+                      value={item.value}
+                      onChange={(e) => item.setter(e.target.value)}
+                      onFocus={(e) => e.target.select()}
+                    />
+                  </div>
+                  <div
+                    className={`col-span-2 text-right font-bold text-sm ${
+                      item.difference < 0
+                        ? "text-red-600"
+                        : item.difference > 0
+                          ? "text-emerald-600"
+                          : "text-slate-500"
+                    }`}
+                  >
+                    {item.difference > 0 ? "+" : ""}
+                    {item.difference.toFixed(2)}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Total Closing Balance */}
+            <div className="flex justify-between items-center px-3 py-2.5 border-t-2 border-dashed border-slate-300 bg-slate-100 rounded-b-lg mt-3">
+              <span className="text-sm font-bold text-slate-800 uppercase tracking-wider">
+                Total Closing
+              </span>
+              <span className="text-xl font-bold text-slate-900">
+                ₹{totalClosingBalance.toFixed(2)}
+              </span>
+            </div>
           </div>
 
           <div className="pt-0.5">

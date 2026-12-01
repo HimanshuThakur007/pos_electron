@@ -79,6 +79,8 @@ export const initTransactionTables = (fy_code) => {
         gst_number TEXT,
         gst_address TEXT,
         company_name TEXT,
+        gst_email TEXT,
+        gst_mobile TEXT,
 
         sync_status INTEGER DEFAULT 0,
         sync_attempts INTEGER DEFAULT 0,
@@ -102,7 +104,15 @@ export const initTransactionTables = (fy_code) => {
         print_desc TEXT,
         schm_type TEXT,
         schm_camp_grp TEXT,
+        offerType TEXT,
         hsn_code TEXT,
+        coupon_discount_amt REAL,
+        coupon_offer_type TEXT,
+        taxable_amount REAL,
+        tax_amount REAL,
+        cgst REAL,
+        sgst REAL,
+        igst REAL,
         month_range TEXT,
         hour_range TEXT,
         fin_year TEXT,
@@ -190,7 +200,15 @@ export const initTransactionTables = (fy_code) => {
     addCol(ITEMS, "print_desc", "TEXT");
     addCol(ITEMS, "schm_type", "TEXT");
     addCol(ITEMS, "schm_camp_grp", "TEXT");
+    addCol(ITEMS, "offerType", "TEXT");
     addCol(ITEMS, "hsn_code", "TEXT");
+    addCol(ITEMS, "coupon_discount_amt", "REAL");
+    addCol(ITEMS, "coupon_offer_type", "TEXT");
+    addCol(ITEMS, "taxable_amount", "REAL");
+    addCol(ITEMS, "tax_amount", "REAL");
+    addCol(ITEMS, "cgst", "REAL");
+    addCol(ITEMS, "sgst", "REAL");
+    addCol(ITEMS, "igst", "REAL");
     addCol(ITEMS, "month_range", "TEXT");
     addCol(ITEMS, "hour_range", "TEXT");
     addCol(ITEMS, "fin_year", "TEXT");
@@ -204,6 +222,8 @@ export const initTransactionTables = (fy_code) => {
     addCol(TABLE, "gst_number", "TEXT");
     addCol(TABLE, "gst_address", "TEXT");
     addCol(TABLE, "company_name", "TEXT");
+    addCol(TABLE, "gst_email", "TEXT");
+    addCol(TABLE, "gst_mobile", "TEXT");
     addCol(TABLE, "customer_id", "INTEGER");
     addCol(MPM, "issuer_masked_card_no", "TEXT");
     addCol(MPM, "issuing_bank_name", "TEXT");
@@ -274,7 +294,7 @@ export const insertTransactionSqlite = (data) => {
           payment_mode, amount_received, transaction_ref,
           cart_items, time, integrity_hash,
           month_range, hour_range, fin_year, financial_year, doc_type,
-          tax_region, gst_number, gst_address, company_name
+          tax_region, gst_number, gst_address, company_name, gst_email, gst_mobile
         )
         VALUES (
           @bill_no, @branch_code, @terminal_code, @cashier_id,
@@ -284,7 +304,7 @@ export const insertTransactionSqlite = (data) => {
           @payment_mode, @amount_received, @transaction_ref,
           @cart_items, @time, @integrity_hash,
           @month_range, @hour_range, @fin_year, @financial_year, @doc_type,
-          @tax_region, @gst_number, @gst_address, @company_name
+          @tax_region, @gst_number, @gst_address, @company_name, @gst_email, @gst_mobile
         )
     `);
   }
@@ -294,10 +314,10 @@ export const insertTransactionSqlite = (data) => {
     stmtCache[insertItemKey] = db.prepare(`
       INSERT INTO ${ITEMS} (
           transaction_id, item_code, item_name,
-          qty, mrp, rate, discount, tax, total,
-          print_desc, schm_type, schm_camp_grp, hsn_code,
+          qty, mrp, rate, discount, tax, total, taxable_amount, tax_amount, cgst, sgst, igst,
+          print_desc, schm_type, schm_camp_grp, offerType, hsn_code, coupon_discount_amt, coupon_offer_type,
           month_range, hour_range, fin_year, financial_year
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
   }
 
@@ -315,6 +335,12 @@ export const insertTransactionSqlite = (data) => {
     `);
   }
 
+  const isSaleReturn =
+    Boolean(data.is_sale_return) ||
+    data.doc_type === 3 ||
+    data.doc_type === "3" ||
+    (data.bill_no && String(data.bill_no).startsWith("R"));
+
   const payload = {
     ...data,
     customer_id: data.customer_id || null,
@@ -322,6 +348,8 @@ export const insertTransactionSqlite = (data) => {
     gst_number: data.gst_number || null,
     gst_address: data.gst_address || null,
     company_name: data.company_name || null,
+    gst_email: data.gst_email || null,
+    gst_mobile: data.gst_mobile || null,
     cart_items: JSON.stringify(data.cart_items || []),
     time: data.time || dateObj.toISOString(),
     month_range,
@@ -329,7 +357,13 @@ export const insertTransactionSqlite = (data) => {
     fin_year,
     financial_year,
     doc_type:
-      data.doc_type || (data.bill_no && data.bill_no.startsWith("B") ? 2 : 1),
+      data.doc_type ||
+      (data.bill_no && data.bill_no.startsWith("B")
+        ? 2
+        : data.bill_no && data.bill_no.startsWith("R")
+          ? 3
+          : 1),
+    payment_mode: isSaleReturn ? "CN" : data.payment_mode || "cash",
   };
 
   const hashData = {
@@ -359,10 +393,18 @@ export const insertTransactionSqlite = (data) => {
         item.discount || 0,
         item.tax || 0,
         item.total || 0,
+        item.taxable_amount || 0,
+        item.tax_amount || 0,
+        item.cgst || 0,
+        item.sgst || 0,
+        item.igst || 0,
         item.printDesc || null,
         item.schm_type || null,
         item.schm_camp_grp || null,
+        item.offerType || item.offer_type || null,
         item.hsn_code || null,
+        item.coupon_discount_amt || 0,
+        item.coupon_offer_type || 0,
         month_range,
         hour_range,
         fin_year,
@@ -370,7 +412,7 @@ export const insertTransactionSqlite = (data) => {
       );
     }
 
-    const payments =
+    const rawPayments =
       data.payments && data.payments.length > 0
         ? data.payments
         : [
@@ -379,6 +421,11 @@ export const insertTransactionSqlite = (data) => {
               amount: payload.amount_received || payload.grand_total || 0,
             },
           ];
+
+    const payments = rawPayments.map((p) => ({
+      ...p,
+      mode: isSaleReturn ? "CN" : p.mode || payload.payment_mode || "cash",
+    }));
 
     for (const p of payments) {
       stmtCache[insertMpmKey].run(
@@ -394,12 +441,12 @@ export const insertTransactionSqlite = (data) => {
         p.mode || "cash",
         p.amount || 0,
         p.edc_terminal_id || null,
-        p.edc_tid || null,
-        p.edc_mid || null,
+        p.edc_tid || p.paytm_tid || null,
+        p.edc_mid || p.paytm_mid || null,
         p.upi_vpa || null,
-        p.paytm_merchant_txn_id || null,
+        p.paytm_merchant_txn_id || p.merchant_txn_id || null,
         p.paytm_order_id || null,
-        p.paytm_rrn || null,
+        p.paytm_rrn || p.rrn || null,
         p.paytm_response_code || null,
         p.paytm_response_msg || null,
         p.issuer_masked_card_no || null,
@@ -489,7 +536,7 @@ export const insertSyncedTransactionSqlite = (data) => {
           payment_mode, amount_received, transaction_ref,
           cart_items, time, integrity_hash, 
           month_range, hour_range, fin_year, financial_year, doc_type,
-          tax_region, gst_number, gst_address, company_name,
+          tax_region, gst_number, gst_address, company_name, gst_email, gst_mobile,
           sync_status, synced_at
         )
         VALUES (
@@ -500,7 +547,7 @@ export const insertSyncedTransactionSqlite = (data) => {
           @payment_mode, @amount_received, @transaction_ref,
           @cart_items, @time, @integrity_hash,
           @month_range, @hour_range, @fin_year, @financial_year, @doc_type,
-          @tax_region, @gst_number, @gst_address, @company_name,
+          @tax_region, @gst_number, @gst_address, @company_name, @gst_email, @gst_mobile,
           1, datetime('now')
         )
     `);
@@ -512,10 +559,10 @@ export const insertSyncedTransactionSqlite = (data) => {
     stmtCache[insertItemKey] = db.prepare(`
       INSERT INTO ${ITEMS} (
           transaction_id, item_code, item_name,
-          qty, mrp, rate, discount, tax, total,
-          print_desc, schm_type, schm_camp_grp, hsn_code,
+          qty, mrp, rate, discount, tax, total, taxable_amount, tax_amount,
+          print_desc, schm_type, schm_camp_grp, offerType, hsn_code, coupon_discount_amt, coupon_offer_type,
           month_range, hour_range, fin_year, financial_year
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
   }
 
@@ -533,6 +580,12 @@ export const insertSyncedTransactionSqlite = (data) => {
     `);
   }
 
+  const isSaleReturn =
+    Boolean(data.is_sale_return) ||
+    data.doc_type === 3 ||
+    data.doc_type === "3" ||
+    (data.bill_no && String(data.bill_no).startsWith("R"));
+
   const payload = {
     ...data,
     customer_id: data.customer_id || null,
@@ -540,6 +593,8 @@ export const insertSyncedTransactionSqlite = (data) => {
     gst_number: data.gst_number || null,
     gst_address: data.gst_address || null,
     company_name: data.company_name || null,
+    gst_email: data.gst_email || null,
+    gst_mobile: data.gst_mobile || null,
     cart_items:
       typeof data.cart_items === "string"
         ? data.cart_items
@@ -550,7 +605,13 @@ export const insertSyncedTransactionSqlite = (data) => {
     fin_year,
     financial_year,
     doc_type:
-      data.doc_type || (data.bill_no && data.bill_no.startsWith("B") ? 3 : 1),
+      data.doc_type ||
+      (data.bill_no && data.bill_no.startsWith("B")
+        ? 2
+        : data.bill_no && data.bill_no.startsWith("R")
+          ? 3
+          : 1),
+    payment_mode: isSaleReturn ? "CN" : data.payment_mode || "cash",
   };
 
   const hashData = {
@@ -587,10 +648,15 @@ export const insertSyncedTransactionSqlite = (data) => {
         item.discount || 0,
         item.tax || 0,
         item.total || 0,
+        item.taxable_amount || 0,
+        item.tax_amount || 0,
         item.printDesc || null,
         item.schm_type || null,
         item.schm_camp_grp || null,
+        item.offerType || item.offer_type || null,
         item.hsn_code || null,
+        item.coupon_discount_amt || 0,
+        item.coupon_offer_type || 0,
         month_range,
         hour_range,
         fin_year,
@@ -598,7 +664,7 @@ export const insertSyncedTransactionSqlite = (data) => {
       );
     }
 
-    const payments =
+    const rawPayments =
       data.payments && data.payments.length > 0
         ? data.payments
         : [
@@ -607,6 +673,11 @@ export const insertSyncedTransactionSqlite = (data) => {
               amount: payload.amount_received || payload.grand_total || 0,
             },
           ];
+
+    const payments = rawPayments.map((p) => ({
+      ...p,
+      mode: isSaleReturn ? "CN" : p.mode || payload.payment_mode || "cash",
+    }));
 
     for (const p of payments) {
       stmtCache[insertMpmKey].run(
@@ -1149,5 +1220,88 @@ export const clearTransactionsSqlite = (fy_code) => {
     })();
   } catch (err) {
     console.error("❌ Clear Transactions Error:", err.message);
+  }
+};
+
+/* -------------------------------------------------------
+   HOURLY SALES SUMMARY QUERY
+------------------------------------------------------- */
+export const getHourlySalesSummarySqlite = (
+  fy_code,
+  targetDateStr,
+  targetHour,
+) => {
+  if (!fy_code) return [];
+  initTransactionTables(fy_code);
+
+  const TABLE = getTableName(fy_code);
+  const ITEMS = getItemsTableName(fy_code);
+
+  const dateObj = targetDateStr ? new Date(targetDateStr) : new Date();
+  const year = dateObj.getFullYear();
+  const month = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const day = String(dateObj.getDate()).padStart(2, "0");
+  const dateStr = `${year}-${month}-${day}`;
+
+  const hourNum =
+    targetHour !== undefined && targetHour !== null
+      ? Number(targetHour)
+      : dateObj.getHours();
+  const hourStr = String(hourNum).padStart(2, "0");
+
+  const summary_time = `${dateStr} ${hourStr}:00:00`;
+  const startTime = `${dateStr} 00:00:00`;
+  const endTime = `${dateStr} ${hourStr}:59:59`;
+
+  try {
+    const query = `
+      SELECT 
+        h.branch_code,
+        h.terminal_code,
+        COUNT(DISTINCT h.bill_no) AS bill_count,
+        ROUND(COALESCE(SUM(h.total_qty), 0), 2) AS total_qty,
+        ROUND(COALESCE(SUM(h.grand_total), 0), 2) AS total_amount,
+        ROUND(COALESCE(SUM(h.total_discount), 0), 2) AS total_discount,
+        ROUND(COALESCE(SUM(h.total_tax), 0), 2) AS total_tax,
+        ROUND(COALESCE(SUM(i.total_sgst), 0), 2) AS total_sgst,
+        ROUND(COALESCE(SUM(i.total_cgst), 0), 2) AS total_cgst,
+        ROUND(COALESCE(SUM(i.total_igst), 0), 2) AS total_igst
+      FROM ${TABLE} h
+      LEFT JOIN (
+        SELECT 
+          transaction_id,
+          SUM(COALESCE(sgst, 0)) AS total_sgst,
+          SUM(COALESCE(cgst, 0)) AS total_cgst,
+          SUM(COALESCE(igst, 0)) AS total_igst
+        FROM ${ITEMS}
+        GROUP BY transaction_id
+      ) i ON i.transaction_id = h.id
+      WHERE (
+        (h.created_at >= ? AND h.created_at <= ?) OR
+        (h.time >= ? AND h.time <= ?)
+      )
+      GROUP BY h.branch_code, h.terminal_code
+    `;
+
+    const rows = db
+      .prepare(query)
+      .all(startTime, endTime, startTime, endTime);
+
+    return rows.map((row) => ({
+      branch_code: String(row.branch_code || ""),
+      terminal_code: String(row.terminal_code || ""),
+      summary_time,
+      bill_count: Number(row.bill_count || 0),
+      total_qty: Number(row.total_qty || 0),
+      total_amount: Number(row.total_amount || 0),
+      total_discount: Number(row.total_discount || 0),
+      total_tax: Number(row.total_tax || 0),
+      total_sgst: Number(row.total_sgst || 0),
+      total_cgst: Number(row.total_cgst || 0),
+      total_igst: Number(row.total_igst || 0),
+    }));
+  } catch (err) {
+    console.error("❌ Error fetching hourly sales summary:", err);
+    return [];
   }
 };

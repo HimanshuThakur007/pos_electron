@@ -114,16 +114,16 @@ export const createInvoiceTable = () => {
   }
 
   // Log row count and sample data
-  try {
-    const finalCount = db
-      .prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`)
-      .get();
-    console.log(`🧾 ${TABLE_NAME} Rows: ${finalCount ? finalCount.count : 0}`);
-    // if (finalCount && finalCount.count > 0) {
-    //   const sample = db.prepare(`SELECT * FROM ${TABLE_NAME} LIMIT 5`).all();
-    //   console.log(`📄 Sample Data (${TABLE_NAME}):`, sample);
-    // }
-  } catch (err) {}
+  // try {
+  //   const finalCount = db
+  //     .prepare(`SELECT COUNT(*) as count FROM ${TABLE_NAME}`)
+  //     .get();
+  //   console.log(`🧾 ${TABLE_NAME} Rows: ${finalCount ? finalCount.count : 0}`);
+  //   if (finalCount && finalCount.count > 0) {
+  //     const sample = db.prepare(`SELECT * FROM ${TABLE_NAME} LIMIT 5`).all();
+  //     console.log(`📄 Sample Data (${TABLE_NAME}):`, sample);
+  //   }
+  // } catch (err) {}
 };
 
 // Initialize table

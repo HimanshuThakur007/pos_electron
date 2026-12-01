@@ -10,7 +10,8 @@ import {
   type CartItem,
   getSchemeColor,
   getDisplayScheme,
-} from "../../utils/posUtils";
+  formatDateOnly,
+} from "../../core/utils/posUtils";
 
 interface PosCartTableProps {
   theme: "light" | "dark";
@@ -33,6 +34,7 @@ interface PosCartTableProps {
   setSelectedIndex: (index: number) => void;
   tableFocusTrigger: number;
   qtyFocusTrigger: number;
+  isSaleReturn?: boolean;
 }
 
 export default function PosCartTable({
@@ -55,6 +57,7 @@ export default function PosCartTable({
   setSelectedIndex,
   tableFocusTrigger,
   qtyFocusTrigger,
+  isSaleReturn,
 }: PosCartTableProps) {
   const rowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
 
@@ -115,6 +118,7 @@ export default function PosCartTable({
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             onKeyDown={handleInputKeyDown}
+            spellCheck={false}
           />
           <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
             {searchTerm && (
@@ -171,17 +175,31 @@ export default function PosCartTable({
             }}
           >
             <tr>
-              {[
-                { label: "", width: "4%", align: "center" },
-                { label: "PRODUCT", width: "36%", align: "start" },
-                { label: "SCHEME", width: "10%", align: "center" },
-                { label: "STOCK", width: "7%", align: "center" },
-                { label: "QTY", width: "12%", align: "center" },
-                { label: "PRICE", width: "8%", align: "end" },
-                { label: "DISC", width: "8%", align: "end" },
-                { label: "TAX", width: "5%", align: "center" },
-                { label: "SUBTOTAL", width: "10%", align: "end" },
-              ].map((col, idx) => (
+              {(isSaleReturn
+                ? [
+                    { label: "", width: "4%", align: "center" },
+                    { label: "PRODUCT", width: "26%", align: "start" },
+                    { label: "INVOICE & DATE", width: "18%", align: "start" },
+                    { label: "SCHEME", width: "8%", align: "center" },
+                    { label: "STOCK", width: "6%", align: "center" },
+                    { label: "QTY", width: "10%", align: "center" },
+                    { label: "PRICE", width: "8%", align: "end" },
+                    { label: "DISC", width: "6%", align: "end" },
+                    { label: "TAX", width: "4%", align: "center" },
+                    { label: "SUBTOTAL", width: "10%", align: "end" },
+                  ]
+                : [
+                    { label: "", width: "4%", align: "center" },
+                    { label: "PRODUCT", width: "36%", align: "start" },
+                    { label: "SCHEME", width: "10%", align: "center" },
+                    { label: "STOCK", width: "7%", align: "center" },
+                    { label: "QTY", width: "12%", align: "center" },
+                    { label: "PRICE", width: "8%", align: "end" },
+                    { label: "DISC", width: "8%", align: "end" },
+                    { label: "TAX", width: "5%", align: "center" },
+                    { label: "SUBTOTAL", width: "10%", align: "end" },
+                  ]
+              ).map((col, idx) => (
                 <th
                   key={idx}
                   className={`py-2 px-2 text-${col.align} font-bold uppercase text-xs tracking-wider border-b ${theme === "dark" ? "text-gray-400 border-slate-700 bg-slate-900" : "text-gray-500 border-slate-200 bg-gray-50"}`}
@@ -195,7 +213,7 @@ export default function PosCartTable({
           <tbody>
             {cart.length === 0 ? (
               <tr>
-                <td colSpan={9} className="text-center py-5">
+                <td colSpan={isSaleReturn ? 10 : 9} className="text-center py-5">
                   <div
                     className={`flex flex-col items-center ${theme === "dark" ? "text-gray-500" : "text-gray-400"}`}
                   >
@@ -278,6 +296,20 @@ export default function PosCartTable({
                           )}
                       </div>
                     </td>
+                    {isSaleReturn && (
+                      <td
+                        className={`align-middle px-2 py-1 border-b ${theme === "dark" ? "border-slate-700 text-gray-200" : "border-slate-200 text-slate-800"}`}
+                      >
+                        <div className="flex flex-col">
+                          <span className="font-semibold text-xs">
+                            {item.invoiceNo || "-"}
+                          </span>
+                          <span className={`text-[11px] font-medium ${theme === "dark" ? "text-gray-400" : "text-slate-500"}`}>
+                            {formatDateOnly(item.invoiceDate)}
+                          </span>
+                        </div>
+                      </td>
+                    )}
                     <td
                       className={`align-middle text-center px-2 py-1 border-b ${theme === "dark" ? "border-slate-700" : "border-slate-200"} ${isSelected && (theme === "dark" ? "text-white" : "text-indigo-800")}`}
                     >
@@ -320,8 +352,14 @@ export default function PosCartTable({
                           onBlur={() => handleQtyBlur(item.id, item.qty)}
                         />
                         <button
-                          className={`flex items-center justify-center w-6 h-6 p-0 rounded-md transition-colors ${theme === "dark" ? "text-gray-300 hover:bg-gray-700" : "text-gray-600 hover:bg-gray-100"}`}
+                          className={`flex items-center justify-center w-6 h-6 p-0 rounded-md transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${theme === "dark" ? "text-gray-300 hover:bg-gray-700" : "text-gray-600 hover:bg-gray-100"}`}
                           onClick={() => updateQty(item.id, 1)}
+                          disabled={item.qty >= item.stock}
+                          title={
+                            item.qty >= item.stock
+                              ? `Quantity limit (${item.stock}) reached`
+                              : "Increase quantity"
+                          }
                         >
                           +
                         </button>
@@ -355,7 +393,7 @@ export default function PosCartTable({
                     <td
                       className={`align-middle text-end px-2 py-1 font-bold text-sm border-b ${theme === "dark" ? "border-slate-700" : "border-slate-200"} ${isSelected && (theme === "dark" ? "text-white" : "text-indigo-800")}`}
                     >
-                      ₹{((item.price - item.discount) * item.qty).toFixed(2)}
+                      ₹{Number((item as any).subtotal ?? ((item.price - item.discount) * item.qty)).toFixed(2)}
                     </td>
                   </tr>
                 );

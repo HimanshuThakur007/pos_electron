@@ -7,6 +7,7 @@ const LOG_TABLE_NAME = "wms_sync_logs";
 /* ======================================================
    READ DATA (Offline Support)
 ====================================================== */
+
 export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
   try {
     const searchCode = logicUserCode.trim();
@@ -41,11 +42,14 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
       `;
 
       let joinClause = `
-        LEFT JOIN items t2 ON t1.LogicUserCode = t2.itemCode
+        LEFT JOIN items t2 ON (
+          t1.LogicUserCode = t2.itemCode COLLATE NOCASE
+          OR (t1.AddlItemCode IS NOT NULL AND t1.AddlItemCode != '' AND (t1.AddlItemCode = t2.oldBarCode COLLATE NOCASE OR t1.AddlItemCode = t2.itemCode COLLATE NOCASE))
+        )
       `;
 
       if (offersTableExists) {
-        selectFields += `, t4.schm_type, t4.schm_camp_grp, t4.itm_code, t4.group_name, t4.branch_code as scheme_branch_code`;
+        selectFields += `, t4.schm_type, t4.schm_camp_grp, t4.itm_code, t4.group_name, t4.branch_code as scheme_branch_code, t4.offerType`;
         joinClause += ` LEFT JOIN m99_reg_offer t4 ON t1.LogicUserCode = t4.itm_code COLLATE NOCASE`;
       }
 
@@ -76,9 +80,46 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
       if (row.t2_printDesc) itemDesc = row.t2_printDesc;
       if (!itemDesc) itemDesc = row.Item_Name;
 
-      const taxRate = row.t2_taxRate || 0;
+      const taxRate = Number(
+        row.t2_taxRate ??
+          row.taxRate ??
+          row.tax_rate ??
+          row.tax_percent ??
+          row.gst_percent ??
+          row.gst_rate ??
+          row.tax ??
+          row.gst ??
+          row.gstRate ??
+          0,
+      );
       const hsn_code = row.t2_hsn_code || null;
       const printDesc = row.t2_printDesc || null;
+
+      // Helper to extract PP value from scheme strings
+      const getPPValue = (schm_camp_grp, group_name) => {
+        const targetStr = `${group_name || ""} ${schm_camp_grp || ""}`;
+        const matches = Array.from(targetStr.matchAll(/PP[\s:-]*(\d+)/gi));
+        if (matches.length > 0) {
+          const vals = matches
+            .map((m) => parseFloat(m[1]))
+            .filter((v) => !isNaN(v) && v > 0);
+          if (vals.length > 0) return Math.min(...vals);
+        }
+        return null;
+      };
+
+      const rowPP = getPPValue(row.schm_camp_grp, row.group_name);
+      const schemeCandidate =
+        row.schm_camp_grp || row.schm_type || row.group_name
+          ? {
+              schm_type: row.schm_type || null,
+              schm_camp_grp: row.schm_camp_grp || null,
+              group_name: row.group_name || null,
+              offerType: row.offerType || null,
+              scheme_branch_code: row.scheme_branch_code || null,
+              ppValue: rowPP,
+            }
+          : null;
 
       // Group ONLY by Lot_MRP
       const key = row.Lot_MRP;
@@ -92,17 +133,36 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
           taxRate,
           hsn_code,
           Stock_Qty: 0,
-          // Use a Set to store unique schemes for this item variant
-          schemes: row.schm_camp_grp ? new Set([row.schm_camp_grp]) : new Set(),
+          seenStockIds: new Set(),
+          bestScheme: schemeCandidate,
         };
-      } else if (row.schm_camp_grp) {
-        groupedMap[key].schemes.add(row.schm_camp_grp);
+      } else if (schemeCandidate) {
+        const currentBest = groupedMap[key].bestScheme;
+        if (!currentBest) {
+          groupedMap[key].bestScheme = schemeCandidate;
+        } else if (schemeCandidate.ppValue !== null && currentBest.ppValue !== null) {
+          // If multiple PP schemes exist, always take the least (lowest) PP value
+          if (schemeCandidate.ppValue < currentBest.ppValue) {
+            groupedMap[key].bestScheme = schemeCandidate;
+          }
+        } else if (schemeCandidate.ppValue !== null && currentBest.ppValue === null) {
+          // Prefer PP scheme over non-PP scheme
+          groupedMap[key].bestScheme = schemeCandidate;
+        }
       }
 
-      groupedMap[key].Stock_Qty += Number(row.Stock_Qty || 0);
+      // Avoid multiplying stock when a single stock row is duplicated across multiple schemes
+      const stockId =
+        row.id ??
+        `${row.LogicUserCode}_${row.Lot_Code || ""}_${row.Godown_Code || ""}_${row.Lot_MRP}`;
+      if (!groupedMap[key].seenStockIds.has(stockId)) {
+        groupedMap[key].seenStockIds.add(stockId);
+        groupedMap[key].Stock_Qty += Number(row.Stock_Qty || 0);
+      }
     }
 
     return Object.values(groupedMap).map((item) => {
+      const best = item.bestScheme;
       // Extract out the aliased columns and internal sets to keep the payload clean
       const {
         t2_itemCode,
@@ -110,7 +170,8 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
         t2_taxRate,
         t2_hsn_code,
         itm_code,
-        schemes,
+        seenStockIds,
+        bestScheme,
         scheme_branch_code,
         ...cleanedItem
       } = item;
@@ -118,14 +179,12 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
       return {
         ...cleanedItem,
         Stock_Qty: Number(item.Stock_Qty).toFixed(2),
-        schm_type: item.schm_type || null,
-        // Join unique schemes back into a string
-        schm_camp_grp:
-          item.schemes && item.schemes.size > 0
-            ? Array.from(item.schemes).join(" ")
-            : null,
-        group_name: item.group_name || null,
-        scheme_branch_code: scheme_branch_code || null,
+        schm_type: best?.schm_type || item.schm_type || null,
+        offerType: best?.offerType || item.offerType || null,
+        schm_camp_grp: best?.schm_camp_grp || item.schm_camp_grp || null,
+        group_name: best?.group_name || item.group_name || null,
+        scheme_branch_code:
+          best?.scheme_branch_code || scheme_branch_code || null,
       };
     });
   } catch (err) {
@@ -137,22 +196,6 @@ export const getStockByLogicUserCodeSqlite = (logicUserCode) => {
 /* ======================================================
    GET ALL DATA (All Stock)
 ====================================================== */
-// export const getAllStockSqlite = () => {
-//   try {
-//     const tableExists = db
-//       .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-//       .get(TABLE_NAME);
-//     if (!tableExists) return [];
-
-//     return db.prepare(`SELECT * FROM ${TABLE_NAME}`).all();
-//   } catch (err) {
-//     console.error("❌ SQLite Get All Stock Error:", err.message);
-//     return [];
-//   }
-// };
-
-// Inside electron/repositories/stock.sqlite.repo.js
-
 export const getAllStockSqlite = () => {
   try {
     const query = `

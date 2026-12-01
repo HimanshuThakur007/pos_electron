@@ -182,7 +182,7 @@ export default function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 backdrop-blur-sm"
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
       onClick={() => {
         onClose();
         restoreFocus();
@@ -191,7 +191,7 @@ export default function SettingsModal({
       <div
         ref={modalRef}
         tabIndex={0}
-        className="bg-white w-[700px] rounded-xl shadow-2xl border border-slate-200"
+        className="bg-white w-[700px] rounded-xl shadow-lg border border-slate-200"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-label="POS Configuration Modal"

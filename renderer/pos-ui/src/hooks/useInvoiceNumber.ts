@@ -1,9 +1,15 @@
 import { useState, useEffect, useCallback } from "react";
 
-export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
+export function useInvoiceNumber(
+  userDetails: any,
+  isB2B: boolean = false,
+  isSaleReturn: boolean = false,
+) {
   const [invoiceCounter, setInvoiceCounter] = useState(1);
   const [lastBill, setLastBill] = useState<any>(null);
   const [isInvoiceLoading, setIsInvoiceLoading] = useState(true);
+
+  const docType = isSaleReturn ? 3 : isB2B ? 2 : 1;
 
   useEffect(() => {
     const initCounter = async () => {
@@ -20,7 +26,8 @@ export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
           cashier_id: cashierId,
           fy_code: fyCode,
           isB2B: isB2B,
-          doc_type: isB2B ? 2 : 1,
+          isSaleReturn: isSaleReturn,
+          doc_type: docType,
         });
 
         const lastSynced = await (window as any).posApi?.getLastSyncedInvoice({
@@ -29,7 +36,8 @@ export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
           cashier_id: cashierId,
           fy_code: fyCode,
           isB2B: isB2B,
-          doc_type: isB2B ? 2 : 1,
+          isSaleReturn: isSaleReturn,
+          doc_type: docType,
         });
 
         const currentFy = fyCode.length >= 2 ? fyCode.slice(-2) : "";
@@ -38,19 +46,29 @@ export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
 
         if (bill && bill.bill_no) {
           const isBillB2B = bill.bill_no.startsWith("B");
-          if (isB2B !== isBillB2B) {
+          const isBillReturn = bill.bill_no.startsWith("R");
+          const matches = isSaleReturn
+            ? isBillReturn
+            : isB2B
+              ? isBillB2B
+              : !isBillB2B && !isBillReturn;
+
+          if (!matches) {
             const allTxns =
               (await (window as any).posApi?.getTransactions({
                 branch_code: branchCode,
                 terminal_code: terminalCode,
                 user_id: cashierId,
                 fy_code: fyCode,
-                isB2B: isB2B,
-                doc_type: isB2B ? 2 : 1,
+                doc_type: docType,
               })) || [];
             bill =
               allTxns.find((t: any) =>
-                isB2B ? t.bill_no.startsWith("B") : !t.bill_no.startsWith("B"),
+                isSaleReturn
+                  ? t.bill_no.startsWith("R")
+                  : isB2B
+                    ? t.bill_no.startsWith("B")
+                    : !t.bill_no.startsWith("B") && !t.bill_no.startsWith("R"),
               ) || null;
           }
         }
@@ -93,7 +111,7 @@ export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
       }
     };
     initCounter();
-  }, [isB2B]);
+  }, [isB2B, isSaleReturn, docType]);
 
   const generateInvoiceNumber = useCallback(() => {
     const branch = String(
@@ -109,13 +127,19 @@ export function useInvoiceNumber(userDetails: any, isB2B: boolean) {
       userDetails.terminalCode || localStorage.getItem("terminal_code") || "",
     );
     const no = String(invoiceCounter).padStart(6, "0");
-    return `${isB2B ? "B" + (fBranch ? fBranch.slice(1) : "") : fBranch}${terminal}${fy}${no}`;
+    const prefix = isSaleReturn
+      ? "R" + (fBranch ? fBranch.slice(1) : "")
+      : isB2B
+        ? "B" + (fBranch ? fBranch.slice(1) : "")
+        : fBranch;
+    return `${prefix}${terminal}${fy}${no}`;
   }, [
     userDetails.branchCode,
     userDetails.terminalCode,
     userDetails.fyCode,
     invoiceCounter,
     isB2B,
+    isSaleReturn,
   ]);
 
   return {

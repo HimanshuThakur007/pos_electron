@@ -20,8 +20,13 @@ ipcMain.handle("get-scheme-analytics", async () => {
 
 ipcMain.handle("sync-schemes", async (_, isManual = true) => {
   try {
-    await syncSchemesData(isManual);
-    return { status: "success" };
+    const res = await syncSchemesData(isManual);
+    if (res && res.success === false) {
+      let msg = "Failed to sync schemes";
+      if (res.reason === "unlicensed") msg = "Application is not licensed";
+      return { status: "error", message: msg };
+    }
+    return { status: "success", data: res };
   } catch (err) {
     console.error("Manual schemes sync error:", err);
     return { status: "error", message: err.message };

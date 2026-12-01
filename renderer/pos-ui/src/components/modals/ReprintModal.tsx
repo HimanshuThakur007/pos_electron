@@ -9,6 +9,8 @@ interface ReprintModalProps {
   transactions: any[];
   theme: "light" | "dark";
   onPrint: (transaction: any) => void;
+  isPrinting?: boolean;
+  reprintingBillNo?: string | null;
 }
 
 interface ReprintRowProps {
@@ -18,11 +20,50 @@ interface ReprintRowProps {
   theme: "light" | "dark";
   onSelect: (index: number) => void;
   onPrint: (transaction: any) => void;
+  isPrinting?: boolean;
+  reprintingBillNo?: string | null;
 }
 
 const ReprintRow = React.memo(
-  ({ tx, index, isSelected, theme, onSelect, onPrint }: ReprintRowProps) => {
+  ({ tx, index, isSelected, theme, onSelect, onPrint, isPrinting, reprintingBillNo }: ReprintRowProps) => {
     const isDark = theme === "dark";
+    const isAnyPrinting = Boolean(isPrinting || reprintingBillNo);
+
+    const payment = useMemo(() => {
+      let cash = 0;
+      let card = 0;
+      let upi = 0;
+      let gv = 0;
+
+      let paymentsArr = [];
+      if (typeof tx.payments === "string") {
+        try {
+          paymentsArr = JSON.parse(tx.payments);
+        } catch (e) {}
+      } else if (Array.isArray(tx.payments)) {
+        paymentsArr = tx.payments;
+      }
+
+      if (paymentsArr && paymentsArr.length > 0) {
+        paymentsArr.forEach((p: any) => {
+          const mode = (p.mode || "").toLowerCase();
+          const amount = Number(p.amount || 0);
+          if (mode === "cash") cash += amount;
+          else if (mode === "card") card += amount;
+          else if (mode === "upi") upi += amount;
+          else if (mode === "gv") gv += amount;
+        });
+      } else {
+        const mode = (tx.payment_mode || "cash").toLowerCase();
+        const amount = Number(tx.grand_total || 0);
+        if (mode === "cash") cash += amount;
+        else if (mode === "card") card += amount;
+        else if (mode === "upi") upi += amount;
+        else if (mode === "gv") gv += amount;
+      }
+
+      return { cash, card, upi, gv };
+    }, [tx.payments, tx.payment_mode, tx.grand_total]);
 
     return (
       <tr
@@ -37,26 +78,35 @@ const ReprintRow = React.memo(
             : isDark
               ? "hover:bg-slate-800/50"
               : "hover:bg-gray-50"
-        }`}
-        onClick={() => onSelect(index)}
-        onDoubleClick={() => onPrint(tx)}
+        } ${isAnyPrinting ? "opacity-60 cursor-not-allowed pointer-events-none" : ""}`}
+        onClick={() => !isAnyPrinting && onSelect(index)}
+        onDoubleClick={() => !isAnyPrinting && onPrint(tx)}
       >
         <Td className="font-mono text-sm">{tx.bill_no}</Td>
         <Td className="text-sm">
-          {new Date(tx.created_at).toLocaleDateString()}{" "}
-          {new Date(tx.created_at).toLocaleTimeString()}
+          {new Date(tx.created_at).toLocaleDateString("en-IN", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+          })}
         </Td>
         <Td className="text-sm">{tx.customer_name || "Walk-in"}</Td>
+        <Td className="text-center text-sm">{tx.total_qty || 0}</Td>
         <Td className="text-right font-bold text-sm">
-          {tx.grand_total.toFixed(2)}
+          {Number(tx.grand_total || 0).toFixed(2)}
         </Td>
+        <Td className="text-right text-sm">{payment.cash.toFixed(2)}</Td>
+        <Td className="text-right text-sm">{payment.card.toFixed(2)}</Td>
+        <Td className="text-right text-sm">{payment.upi.toFixed(2)}</Td>
+        <Td className="text-right text-sm">{payment.gv.toFixed(2)}</Td>
         <Td className="text-center">
           <ActionButton
             isSelected={isSelected}
             isDark={isDark}
+            disabled={isAnyPrinting}
             onClick={(e) => {
               e.stopPropagation();
-              onPrint(tx);
+              if (!isAnyPrinting) onPrint(tx);
             }}
           >
             Print
@@ -71,7 +121,12 @@ const COLUMNS = [
   { label: "Bill No" },
   { label: "Date" },
   { label: "Customer" },
-  { label: "Amount", className: "text-end" },
+  { label: "Qty", className: "text-center" },
+  { label: "Net Amt", className: "text-end" },
+  { label: "Cash", className: "text-end" },
+  { label: "Card", className: "text-end" },
+  { label: "Upi", className: "text-end" },
+  { label: "GV", className: "text-end" },
   { label: "Action", className: "text-center" },
 ];
 
@@ -81,6 +136,8 @@ const ReprintModal: React.FC<ReprintModalProps> = ({
   transactions,
   theme,
   onPrint,
+  isPrinting,
+  reprintingBillNo,
 }) => {
   const isDark = theme === "dark";
 
@@ -91,6 +148,49 @@ const ReprintModal: React.FC<ReprintModalProps> = ({
     show,
     "reprint-row",
   );
+
+  const totals = useMemo(() => {
+    let qty = 0;
+    let grandTotal = 0;
+    let cash = 0;
+    let card = 0;
+    let upi = 0;
+    let gv = 0;
+
+    transactions.forEach((tx) => {
+      qty += Number(tx.total_qty || 0);
+      grandTotal += Number(tx.grand_total || 0);
+
+      let paymentsArr = [];
+      if (typeof tx.payments === "string") {
+        try {
+          paymentsArr = JSON.parse(tx.payments);
+        } catch (e) {}
+      } else if (Array.isArray(tx.payments)) {
+        paymentsArr = tx.payments;
+      }
+
+      if (paymentsArr && paymentsArr.length > 0) {
+        paymentsArr.forEach((p: any) => {
+          const mode = (p.mode || "").toLowerCase();
+          const amount = Number(p.amount || 0);
+          if (mode === "cash") cash += amount;
+          else if (mode === "card") card += amount;
+          else if (mode === "upi") upi += amount;
+          else if (mode === "gv") gv += amount;
+        });
+      } else {
+        const mode = (tx.payment_mode || "cash").toLowerCase();
+        const amount = Number(tx.grand_total || 0);
+        if (mode === "cash") cash += amount;
+        else if (mode === "card") card += amount;
+        else if (mode === "upi") upi += amount;
+        else if (mode === "gv") gv += amount;
+      }
+    });
+
+    return { qty, grandTotal, cash, card, upi, gv };
+  }, [transactions]);
 
   const footer = useMemo(
     () => (
@@ -115,6 +215,7 @@ const ReprintModal: React.FC<ReprintModalProps> = ({
       subTitle="Select a bill to reprint (Enter)"
       theme={theme}
       footer={footer}
+      width="1100px"
     >
       {transactions.length === 0 ? (
         <div
@@ -149,9 +250,23 @@ const ReprintModal: React.FC<ReprintModalProps> = ({
                   theme={theme}
                   onSelect={setSelectedIndex}
                   onPrint={onPrint}
+                  isPrinting={isPrinting}
+                  reprintingBillNo={reprintingBillNo}
                 />
               ))}
             </tbody>
+            <tfoot className={`sticky bottom-0 z-10 ${isDark ? "bg-slate-900" : "bg-white"}`}>
+              <tr className={`border-t font-bold ${isDark ? "border-slate-700 text-gray-300 bg-slate-900/80" : "border-slate-200 text-gray-700 bg-gray-50/80"}`}>
+                <td colSpan={3} className="px-4 py-3 text-sm font-bold">Total</td>
+                <Td className="text-center text-sm">{totals.qty}</Td>
+                <Td className="text-right text-sm">{totals.grandTotal.toFixed(2)}</Td>
+                <Td className="text-right text-sm">{totals.cash.toFixed(2)}</Td>
+                <Td className="text-right text-sm">{totals.card.toFixed(2)}</Td>
+                <Td className="text-right text-sm">{totals.upi.toFixed(2)}</Td>
+                <Td className="text-right text-sm">{totals.gv.toFixed(2)}</Td>
+                <Td></Td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

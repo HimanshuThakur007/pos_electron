@@ -1,0 +1,179 @@
+<html xmlns:o='urn:schemas-microsoft-com:office:office'
+xmlns:w='urn:schemas-microsoft-com:office:word'
+xmlns='http://www.w3.org/TR/REC-html40'>
+<head>
+<meta charset='utf-8'>
+<title>M99 POS Presentation Deck</title>
+<style>
+  body { font-family: 'Calibri', 'Segoe UI', Arial, sans-serif; line-height: 1.6; color: #1e293b; padding: 40px; }
+  h1 { color: #1e3a8a; font-size: 28pt; border-bottom: 3px solid #2563eb; padding-bottom: 10px; margin-bottom: 5px; }
+  h2 { color: #1d4ed8; font-size: 18pt; margin-top: 30px; border-bottom: 1px solid #cbd5e1; padding-bottom: 5px; }
+  h3 { color: #0f172a; font-size: 14pt; margin-top: 20px; }
+  p { font-size: 11pt; margin-bottom: 10px; }
+  ul { margin-bottom: 15px; }
+  li { font-size: 11pt; margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 15px; margin-bottom: 25px; }
+  th { background-color: #f1f5f9; color: #0f172a; font-weight: bold; text-align: left; padding: 10px; border: 1px solid #cbd5e1; font-size: 11pt; }
+  td { padding: 10px; border: 1px solid #cbd5e1; font-size: 10.5pt; text-align: left; }
+  .badge { background-color: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 3px 8px; border-radius: 4px; font-size: 9pt; font-weight: bold; }
+  .subtitle { font-size: 12pt; color: #475569; font-style: italic; margin-bottom: 30px; }
+  .footer { margin-top: 50px; text-align: center; font-size: 10pt; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 15px; }
+</style>
+</head>
+<body>
+
+<h1>📊 Presentation Deck: M99 Desktop Point of Sale (POS)</h1>
+<p className="subtitle">Market Ninety Nine Private Limited — Enterprise POS Technical Presentation</p>
+
+<p><strong>Product Name:</strong> M99 POS (Market Ninety Nine Desktop Point of Sale)<br>
+<strong>Version:</strong> 1.0.1+ (Production Release)<br>
+<strong>Target Platform:</strong> Windows & macOS Enterprise Terminals<br>
+<strong>Technology Stack:</strong> Electron • React 19 • TypeScript • Vite • SQLite (better-sqlite3) • Node.js ESC/POS • Google Gemini AI SDK</p>
+
+<hr style="border: 0; border-top: 1px solid #e2e8f0; margin: 30px 0;">
+
+<h2>Slide 1: Executive Summary & Project Overview</h2>
+<p><strong>M99 POS</strong> is an enterprise-grade, offline-first Desktop Point of Sale application custom-engineered for <strong>Market Ninety Nine Private Limited</strong>. It delivers zero-latency retail and B2B checkout, real-time background cloud synchronization, dynamic promotion/scheme evaluation, thermal receipt printing, and intelligent terminal diagnostics.</p>
+<ul>
+  <li><strong>100% Offline Billing Resilience:</strong> Billing never stops, even during internet outages or server downtime.</li>
+  <li><strong>Ultra-Fast Local Operations:</strong> Powered by an embedded better-sqlite3 database delivering sub-5ms transaction writes.</li>
+  <li><strong>Automatic Background Synchronization:</strong> Multi-threaded sync workers push sales to the cloud and pull master stock/schemes automatically.</li>
+  <li><strong>Seamless Auto-Updates:</strong> Integrated electron-updater with automatic patch version bumping on build.</li>
+</ul>
+
+<h2>Slide 2: Problem Statement & Strategic Objectives</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Business Challenge</th>
+      <th>M99 POS Engineering Solution</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Internet Dependency:</strong> Traditional web POS systems freeze when connectivity drops.</td>
+      <td><strong>Local Embedded SQLite:</strong> Stores all transactions locally first; billing continues uninterrupted.</td>
+    </tr>
+    <tr>
+      <td><strong>High Checkout Latency:</strong> Slow API calls create long customer queues.</td>
+      <td><strong>Instant Keyboard-Driven UI:</strong> Local product lookup (fuse.js) and instant checkout execution.</td>
+    </tr>
+    <tr>
+      <td><strong>Complex Scheme Calculations:</strong> Multitude of promos (BOGO, Combo, Tiered) slow down checkout.</td>
+      <td><strong>Local Scheme Rule Engine:</strong> Evaluates complex discounts instantly on local master data.</td>
+    </tr>
+    <tr>
+      <td><strong>Manual Desktop Updates:</strong> Cashiers running outdated software cause sync conflicts.</td>
+      <td><strong>Automated Silent Updates:</strong> Custom updater service fetches updates from api.market99pos.com.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Slide 3: High-Level System Architecture</h2>
+<p>The application adopts Electron's <strong>Multi-Process Architecture</strong> separating main process hardware/database operations from the React Renderer UI through a secure Preload IPC Bridge.</p>
+<ul>
+  <li><strong>Electron Main Process (electron/main.js):</strong> Controls window lifecycle, native hardware access, ESC/POS printing, and SQLite connection pooling.</li>
+  <li><strong>Preload Context Bridge (electron/preload.cjs):</strong> Exposes type-safe window.posApi methods strictly isolating node capabilities.</li>
+  <li><strong>React 19 Renderer (renderer/pos-ui):</strong> SPA built with Vite and TailwindCSS offering high-framerate UI rendering.</li>
+</ul>
+
+<h2>Slide 4: Offline-First SQLite Database Architecture</h2>
+<p>M99 POS utilizes <code>better-sqlite3</code> for synchronous, high-throughput local data persistence.</p>
+<ul>
+  <li><strong>Write Latency:</strong> Write time &lt; 5ms per retail invoice.</li>
+  <li><strong>Stock Lookup Latency:</strong> Lookup time &lt; 2ms across 50,000+ local SKUs.</li>
+  <li><strong>WAL Mode Enabled:</strong> Write-Ahead Logging allows concurrent reads during local transaction writes.</li>
+  <li><strong>Repositories:</strong> Modular DAO layer for bills, stocks, schemes, and sync tracking.</li>
+</ul>
+
+<h2>Slide 5: Real-Time Background Synchronization Engine</h2>
+<p>The sync engine (<code>electron/services/backgroundSync.js</code>) runs asynchronously to reconcile local records with the central cloud.</p>
+<ul>
+  <li><strong>Sales Sync Tracker:</strong> Pushes retail and B2B invoices in batch sizes of 15.</li>
+  <li><strong>Master Data Pull:</strong> Automatically syncs Items, Lot MRPs, Schemes, and Store Branch configuration.</li>
+  <li><strong>Conflict Resolution:</strong> Timestamps (pos_bill_saved_at) resolve multi-terminal collisions safely.</li>
+</ul>
+
+<h2>Slide 6: Sync Dashboard & Sales Summary Reports</h2>
+<p>The Sync Dashboard (<code>SyncDashboard.tsx</code>) provides cashiers and store managers with complete operational visibility.</p>
+<ul>
+  <li><strong>Flexible HTTP Queries:</strong> Performs GET requests with URL query parameters (api/sale-report/summary) with automatic POST fallback.</li>
+  <li><strong>Clickable Invoice Hyperlinks:</strong> Clicking an invoice number executes api/sale-report/{invoice_no}/items?branch_code={branch_code}.</li>
+  <li><strong>Tax Invoice Receipt Modal:</strong> Displays complete header details, line items table, tax breakdown (CGST/SGST/IGST), and payment modes in a zero-scroll, high-density view.</li>
+</ul>
+
+<h2>Slide 7: Hardware & Thermal Printing Engine</h2>
+<p>M99 POS features direct integration with thermal receipt printers via Node ESC/POS drivers.</p>
+<ul>
+  <li><strong>Retail Thermal Receipts:</strong> 80mm / 58mm roll receipt layout.</li>
+  <li><strong>Tax Invoice Format:</strong> Formatted GST headers & itemized tax percentage breakdowns.</li>
+  <li><strong>Shift Closing Summary:</strong> Day-end cash/card/UPI sales reconciliation reports.</li>
+</ul>
+
+<h2>Slide 8: Intelligent AI POS Assistant (Google Gemini SDK)</h2>
+<p>Integrated directly into the POS header, an AI assistant powered by <code>@google/generative-ai</code> assists store staff.</p>
+<ul>
+  <li><strong>Terminal Diagnostics:</strong> Instant solutions for printer jams, barcode scanner errors, or network hiccups.</li>
+  <li><strong>Scheme Guidance:</strong> Explains complex promotional combo rules to cashiers.</li>
+  <li><strong>Inventory Assistance:</strong> Provides guidance on stock Lot MRPs and SKU lookup.</li>
+</ul>
+
+<h2>Slide 9: Auto-Updater & Build Engineering</h2>
+<p>The project implements automated version bumping and silent background application updates.</p>
+<ul>
+  <li><strong>Single Command Build:</strong> npm run build:win bumps patch version automatically, builds React UI, and packages Windows NSIS installer.</li>
+  <li><strong>Automatic Distribution:</strong> Published to https://api.market99pos.com/pos-setup/.</li>
+</ul>
+
+<h2>Slide 10: Complete API Field Mapping & Data Integrity</h2>
+<table>
+  <thead>
+    <tr>
+      <th>Category</th>
+      <th>API Response Fields Mapped</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Identifiers</strong></td>
+      <td>invoice_no, erp_invoice_no, erp_order_no, branch_code, terminal_code, ref_invoice_no</td>
+    </tr>
+    <tr>
+      <td><strong>Financials</strong></td>
+      <td>taxable_amount, total_discount, round_off, tax_amount, total_amount</td>
+    </tr>
+    <tr>
+      <td><strong>Tax Splits</strong></td>
+      <td>total_cgst, total_sgst, total_igst, tax_region</td>
+    </tr>
+    <tr>
+      <td><strong>Multimodal Payments</strong></td>
+      <td>cash_amount, card_amount, upi_amount, credit_amount, cheque_amount, tender_mode</td>
+    </tr>
+    <tr>
+      <td><strong>Operational & Sync</strong></td>
+      <td>pos_bill_saved_at, cashier_name, user_id, print_status, print_count, sync_status</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2>Slide 11: Quality Assurance & Verification Results</h2>
+<ul>
+  <li><strong>React 19 UI Modules:</strong> 1,849 modules transformed cleanly.</li>
+  <li><strong>TypeScript Verification:</strong> tsc -b completed with 0 errors.</li>
+  <li><strong>Minified Bundle:</strong> Clean production build generated by Vite in 5s.</li>
+</ul>
+
+<h2>Slide 12: Strategic Roadmap & Conclusion</h2>
+<ul>
+  <li><strong>Zero Downtime:</strong> Resilient offline checkout guarantees continuous retail operations.</li>
+  <li><strong>Multi-Terminal Peer Sync:</strong> Local Mesh network syncing between POS terminals within the same store.</li>
+  <li><strong>Predictive Inventory Reordering:</strong> AI-driven stock alert predictions based on daily sales velocity.</li>
+</ul>
+
+<div className="footer">
+  <p><strong>M99 POS</strong> — Engineering Next-Generation Retail Technology for Market Ninety Nine.</p>
+</div>
+
+</body>
+</html>

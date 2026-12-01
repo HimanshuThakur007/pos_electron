@@ -1,5 +1,6 @@
 import { useState, useCallback } from "react";
 import toast from "react-hot-toast";
+import { formatDateDDMMYYYY } from "./usePosPrinting";
 
 export function useTransactions(
   userDetails: any,
@@ -48,6 +49,9 @@ export function useTransactions(
     [userDetails, isB2B],
   );
 
+  const [isReprinting, setIsReprinting] = useState(false);
+  const [reprintingBillNo, setReprintingBillNo] = useState<string | null>(null);
+
   const handleReprint = useCallback(async () => {
     try {
       const data =
@@ -71,6 +75,9 @@ export function useTransactions(
 
   const handleReprintBill = useCallback(
     async (bill: any) => {
+      if (isReprinting) return;
+      setIsReprinting(true);
+      setReprintingBillNo(bill.bill_no);
       try {
         let cartItems = bill.cart_items;
         if (typeof cartItems === "string")
@@ -79,12 +86,21 @@ export function useTransactions(
           } catch (e) {
             cartItems = [];
           }
-        const isBillB2B = bill.bill_no.startsWith("B");
+        const isBillB2B = bill.bill_no?.startsWith("B");
+        const isBillReturn =
+          bill.bill_no?.startsWith("R") ||
+          bill.doc_type === 3 ||
+          bill.doc_type === "3" ||
+          bill.isSaleReturn ||
+          bill.is_sale_return;
         const reprintData = {
+          isReprint: true,
+          isSaleReturn: isBillReturn,
+          doc_type: isBillReturn ? 3 : isBillB2B ? 2 : 1,
           storeDetails: printBillData.storeDetails,
           billDetails: {
             billNo: bill.bill_no,
-            date: bill.created_at || new Date().toLocaleString(),
+            date: formatDateDDMMYYYY(bill.created_at || bill.time),
             cashier: userDetails.userName,
             customerName: bill.customer_name || "Walk-in",
             customerMobile: bill.customer_mobile,
@@ -92,11 +108,33 @@ export function useTransactions(
             transactionRef: bill.transaction_ref,
             customerGstin: bill.customer_gstin || bill.gst_number || "",
             isB2B: isBillB2B,
+            isSaleReturn: isBillReturn,
+            doc_type: isBillReturn ? 3 : isBillB2B ? 2 : 1,
             company_name: bill.company_name,
             gst_address: bill.gst_address,
             tax_region: bill.tax_region,
+            isReprint: true,
           },
-          cart: Array.isArray(cartItems) ? cartItems : [],
+          cart: Array.isArray(cartItems)
+            ? cartItems.map((item: any) => {
+                const qty = Number(item.qty || 1);
+                const price = Number(item.price || item.mrp || 0);
+                const totalLineDiscount =
+                  Number(item.discount || 0) +
+                  Number(item.coupon_discount_amt || 0);
+                return {
+                  ...item,
+                  qty,
+                  price,
+                  discount: totalLineDiscount,
+                  isDiscountTotal: true,
+                  subtotal:
+                    item.subtotal !== undefined
+                      ? Number(item.subtotal)
+                      : Math.max(0, price * qty - totalLineDiscount),
+                };
+              })
+            : [],
           totals: {
             totalQty: bill.total_qty,
             grossAmount: bill.gross_amount,
@@ -112,9 +150,12 @@ export function useTransactions(
         await handlePrintReceipt(reprintData);
       } catch (error) {
         toast.error("Failed to reprint bill.");
+      } finally {
+        setIsReprinting(false);
+        setReprintingBillNo(null);
       }
     },
-    [handlePrintReceipt, printBillData, userDetails.userName],
+    [handlePrintReceipt, printBillData, userDetails.userName, isReprinting],
   );
 
   return {
@@ -128,5 +169,7 @@ export function useTransactions(
     handleShowTransactions,
     handleReprint,
     handleReprintBill,
+    isReprinting,
+    reprintingBillNo,
   };
 }

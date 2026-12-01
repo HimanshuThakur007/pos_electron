@@ -1,30 +1,17 @@
 import { useState } from "react";
 import { Routes, Route, Navigate, useNavigate } from "react-router-dom";
 
-import Login from "./pages/auth/Login";
-import PosBillingScreen from "./pages/saleBilling/PosBillingScreen";
+import Login from "./features/auth/Login";
+import PosBillingScreen from "./features/saleBilling/PosBillingScreen";
 import GlobalAlert, { showDialog } from "./components/common/GlobalAlert";
-import MainMenu from "./pages/mainMenuDash/MainMenu";
-import { useAuth } from "./context/AuthContext";
-import B2bBillingScreen from "./pages/b2bBilling/B2bBillingScreen";
-import SyncDashboard from "./pages/syncDashboard/SyncDashboard";
-import MainLayout from "./pages/layout/MainLayout";
+import MainMenu from "./features/mainMenu/MainMenu";
+import { useAuth } from "./core/context/AuthContext";
+import SaleReturnScreen from "./features/saleReturn/SaleReturnScreen";
+import B2bBillingScreen from "./features/b2bBilling/B2bBillingScreen";
+import SyncDashboard from "./features/syncDashboard/SyncDashboard";
+import MainLayout from "./components/layout/MainLayout";
 
-// Reusable Placeholder View for WIP Routes
-const PlaceholderView = ({ title }: { title: string }) => {
-  const navigate = useNavigate();
-  return (
-    <div className="p-10 flex flex-col items-center">
-      <button
-        onClick={() => navigate("/")}
-        className="self-start mb-6 px-4 py-2 bg-gray-200 text-gray-700 rounded hover:bg-gray-300 transition font-medium"
-      >
-        &larr; Back to Menu
-      </button>
-      <div className="text-xl font-bold mt-10">{title} Coming Soon...</div>
-    </div>
-  );
-};
+import ComingSoonView from "./components/common/ComingSoonView";
 
 function App() {
   const { isAuthenticated, logout, isLoading } = useAuth();
@@ -153,7 +140,7 @@ function App() {
 
           <Route
             path="/sale-return"
-            element={<PlaceholderView title="Sale Return" />}
+            element={<SaleReturnScreen onLogout={handleLogout} />}
           />
 
           <Route
@@ -163,12 +150,12 @@ function App() {
 
           <Route
             path="/exchange"
-            element={<PlaceholderView title="Exchange" />}
+            element={<ComingSoonView title="Exchange" />}
           />
 
           <Route
             path="/stock-transfer"
-            element={<PlaceholderView title="Stock Transfer" />}
+            element={<ComingSoonView title="Stock Transfer" />}
           />
         </Route>
 

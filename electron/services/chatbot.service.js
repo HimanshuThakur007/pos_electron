@@ -2,54 +2,121 @@ import { db } from "../database/sqlite.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import Fuse from "fuse.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-// --- Fuzzy Search Utilities ---
-function getLevenshteinDistance(a, b) {
-  const matrix = Array(a.length + 1)
-    .fill(null)
-    .map(() => Array(b.length + 1).fill(null));
-  for (let i = 0; i <= a.length; i++) matrix[i][0] = i;
-  for (let j = 0; j <= b.length; j++) matrix[0][j] = j;
 
-  for (let i = 1; i <= a.length; i++) {
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      matrix[i][j] = Math.min(
-        matrix[i - 1][j] + 1, // deletion
-        matrix[i][j - 1] + 1, // insertion
-        matrix[i - 1][j - 1] + cost, // substitution
-      );
-    }
+// --- Database Helpers ---
+const tableCache = new Map();
+const schemaCache = new Map();
+
+function checkTableExists(tableName) {
+  if (!tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) return false; // Prevent SQL Injection
+  if (tableCache.has(tableName)) {
+    return tableCache.get(tableName);
   }
-  return matrix[a.length][b.length];
+
+  try {
+    const exists = !!db
+      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
+      .get(tableName);
+    tableCache.set(tableName, exists);
+    return exists;
+  } catch (e) {
+    console.error("Chatbot: Table check error:", e.message);
+    return false;
+  }
 }
 
+function getColumns(tableName) {
+  if (!tableName || !/^[a-zA-Z0-9_]+$/.test(tableName)) return [];
+  if (schemaCache.has(tableName)) return schemaCache.get(tableName);
+  try {
+    const cols = db
+      .prepare(`PRAGMA table_info("${tableName}")`)
+      .all()
+      .map((c) => c.name.toLowerCase());
+    schemaCache.set(tableName, cols);
+    return cols;
+  } catch (e) {
+    console.error(`Chatbot: Failed to get columns for ${tableName}`, e.message);
+    return [];
+  }
+}
+
+function resolveTxTable(fyCode) {
+  if (!fyCode || !/^[a-zA-Z0-9_]+$/.test(fyCode)) return null;
+  if (checkTableExists(`sl_head${fyCode}`)) return `sl_head${fyCode}`;
+  if (checkTableExists(`sl_transaction${fyCode}`))
+    return `sl_transaction${fyCode}`;
+  return null;
+}
+
+// --- Conversation Context ---
+const conversationContexts = new Map();
+
+// Memory cleanup to prevent infinite growth & leaks
+setInterval(
+  () => {
+    const now = Date.now();
+    for (const [sessionId, context] of conversationContexts.entries()) {
+      if (now - context.updatedAt > 30 * 60 * 1000) {
+        conversationContexts.delete(sessionId);
+      }
+    }
+  },
+  10 * 60 * 1000,
+);
+
+function getContext(sessionId) {
+  const now = Date.now();
+  let context = conversationContexts.get(sessionId);
+
+  if (!context) {
+    context = {
+      lastItemCode: null,
+      lastBillNo: null,
+      updatedAt: now,
+    };
+    conversationContexts.set(sessionId, context);
+  } else {
+    context.updatedAt = now;
+  }
+  return context;
+}
+// --- Fuzzy Search Utilities ---
 function fuzzyIncludes(text, phrase, tolerance = 2) {
   if (text.includes(phrase)) return true;
   const phraseWords = phrase.split(/\s+/);
   const textWords = text.split(/\W+/).filter(Boolean); // split by non-word chars
 
   if (phraseWords.length === 1) {
-    return textWords.some((word) => {
-      // Don't apply fuzzy match on very short words unless tolerance is adjusted
-      const currentTolerance = word.length <= 4 ? 1 : tolerance;
-      return (
-        Math.abs(word.length - phrase.length) <= currentTolerance &&
-        getLevenshteinDistance(word, phrase) <= currentTolerance
-      );
+    const currentTolerance = phrase.length <= 4 ? 1 : tolerance;
+    const threshold = Math.min(currentTolerance / phrase.length, 0.4);
+
+    const fuse = new Fuse(textWords, {
+      includeScore: true,
+      threshold,
+      distance: 100,
     });
+    return fuse.search(phrase).length > 0;
   } else {
     // Check sliding window for multi-word phrases
+    const windows = [];
     for (let i = 0; i <= textWords.length - phraseWords.length; i++) {
-      const window = textWords.slice(i, i + phraseWords.length).join(" ");
-      const currentTolerance =
-        window.length <= 6 ? 1 : tolerance + phraseWords.length - 1;
-      if (getLevenshteinDistance(window, phrase) <= currentTolerance) {
-        return true;
-      }
+      windows.push(textWords.slice(i, i + phraseWords.length).join(" "));
     }
+
+    const currentTolerance = phrase.length <= 6 ? 1 : tolerance;
+    const threshold = Math.min(currentTolerance / phrase.length, 0.4);
+
+    const fuse = new Fuse(windows, {
+      includeScore: true,
+      threshold,
+      distance: 100,
+    });
+    return fuse.search(phrase).length > 0;
   }
   return false;
 }
@@ -116,6 +183,50 @@ const featureKnowledgeBase = [
 
 // --- Intent Handlers ---
 
+function detectIntent(text) {
+  const t = text.toLowerCase();
+  if (/\b(hi|hello|hey|help|howdy|sup)\b/.test(t)) return "greetings";
+  if (/\b(thanks|thank you|bye|goodbye|cya)\b/.test(t)) return "closing";
+
+  // Intercept instructional/help queries before they trigger entity handlers
+  if (
+    /\b(how to|how do|how does|shortcut|shortcuts|reprint|export|backup|keyboard|shift|hold a sale|held sales)\b/.test(
+      t,
+    )
+  )
+    return "knowledge";
+
+  if (
+    /\b(total|how many|count)\b.*\b(item|items|branch|branches|scheme|schemes|offer|offers)\b/.test(
+      t,
+    )
+  )
+    return "master";
+  if (
+    /\b(sale|sales|sell|sold|revenue|revenues|payment|payments|mode|modes|product|products|best seller|busiest|peak|trend|trends|growth|week|month|weekly|monthly)\b/.test(
+      t,
+    )
+  )
+    return "sales";
+  if (/\b(bill|bills|invoice|invoices|receipt|receipts)\b/.test(t))
+    return "bills";
+  if (/\b(sync|pending|unsynced|dashboard stats)\b/.test(t)) return "sync";
+  if (
+    /\b(scheme|schemes|offer|offers|analytic|analytics|insight|insights)\b/.test(
+      t,
+    )
+  )
+    return "schemes";
+  if (
+    /\b(stock|stocks|inventory|inventories|price|prices|mrp|cost|costs|detail|details|info|infos)\b/.test(
+      t,
+    )
+  )
+    return "stock";
+
+  return "knowledge";
+}
+
 function handleGreetings(text) {
   const textWords = text.split(/\W+/).filter(Boolean);
 
@@ -124,7 +235,9 @@ function handleGreetings(text) {
     text === "hi" ||
     text === "hello" ||
     text === "hey" ||
-    textWords.some((w) => ["hi", "hello", "hey", "help"].includes(w))
+    textWords.some((w) =>
+      ["hi", "hello", "hey", "help", "howdy", "sup"].includes(w),
+    )
   ) {
     return "Hi there! 👋 I am your M99 POS Assistant. Ask me things like:\n- What are today's sales?\n- Price of [Item Code]\n- Stock of [Item Code]\n- Details of bill [Bill No]\n- Payment breakdown\n- What is my sync summary?\n- Scheme analytics\n- Offers on [Item Code]";
   }
@@ -140,36 +253,34 @@ function handleGreetings(text) {
   return null;
 }
 
+function handleClosing(text) {
+  if (fuzzyIncludes(text, "thank")) {
+    return "You're very welcome! 😊 Let me know if you need anything else.";
+  }
+  return "Goodbye! Have a great day! 👋";
+}
+
 function handleSales(text, fyCode) {
-  // Sales (Today / Yesterday)
+  // Sales (Today / Yesterday / Week / Month)
   if (
-    (fuzzyIncludes(text, "today") || fuzzyIncludes(text, "yesterday")) &&
+    (fuzzyIncludes(text, "today") ||
+      fuzzyIncludes(text, "yesterday") ||
+      fuzzyIncludes(text, "week") ||
+      fuzzyIncludes(text, "month") ||
+      fuzzyIncludes(text, "weekly") ||
+      fuzzyIncludes(text, "monthly")) &&
     (fuzzyIncludes(text, "sale") ||
       fuzzyIncludes(text, "sales") ||
+      fuzzyIncludes(text, "sell") ||
+      fuzzyIncludes(text, "sold") ||
       fuzzyIncludes(text, "revenue") ||
       fuzzyIncludes(text, "number"))
   ) {
-    if (!fyCode) return "Please log in first to view your offline sales data.";
-
-    let tableName = `sl_head${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
-
-    if (!tableExists) {
-      tableName = `sl_transaction${fyCode}`;
-      tableExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tableName);
-    }
-
-    if (!tableExists)
+    const tableName = resolveTxTable(fyCode);
+    if (!tableName)
       return "No sales data found for the current financial year.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns(tableName);
     const timeCol = columns.includes("time")
       ? "time"
       : columns.includes("created_at")
@@ -185,17 +296,36 @@ function handleSales(text, fyCode) {
           : "0";
 
     const isYesterday = fuzzyIncludes(text, "yesterday");
-    const dateFilter = isYesterday
-      ? `date(${timeCol}) = date('now', '-1 day', 'localtime')`
-      : `date(${timeCol}) = date('now', 'localtime')`;
-    const dayLabel = isYesterday ? "Yesterday's" : "Today's";
+    const isThisWeek =
+      fuzzyIncludes(text, "week") || fuzzyIncludes(text, "weekly");
+    const isThisMonth =
+      fuzzyIncludes(text, "month") || fuzzyIncludes(text, "monthly");
 
-    const result = db
-      .prepare(
-        `SELECT SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE ${dateFilter}`,
-      )
-      .get();
-    return `${dayLabel} total sale is ₹${(result?.total || 0).toFixed(2)} across ${result?.count || 0} bills.`;
+    let dateFilter = `date(${timeCol}) = date('now', 'localtime')`;
+    let dayLabel = "Today's";
+
+    if (isYesterday) {
+      dateFilter = `date(${timeCol}) = date('now', '-1 day', 'localtime')`;
+      dayLabel = "Yesterday's";
+    } else if (isThisWeek) {
+      dateFilter = `date(${timeCol}) >= date('now', '-7 days', 'localtime')`;
+      dayLabel = "Past 7 days'";
+    } else if (isThisMonth) {
+      dateFilter = `date(${timeCol}) >= date('now', 'start of month', 'localtime')`;
+      dayLabel = "This month's";
+    }
+
+    try {
+      const result = db
+        .prepare(
+          `SELECT SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE ${dateFilter}`,
+        )
+        .get();
+      return `${dayLabel} total sale is ₹${(result?.total || 0).toFixed(2)} across ${result?.count || 0} bills.`;
+    } catch (e) {
+      console.error("Chatbot: Sales query failed", e.message);
+      return "Failed to retrieve sales data.";
+    }
   }
 
   // Payment Mode Breakdown
@@ -205,25 +335,11 @@ function handleSales(text, fyCode) {
     fuzzyIncludes(text, "payment analytic") ||
     (fuzzyIncludes(text, "sale") && fuzzyIncludes(text, "mode"))
   ) {
-    if (!fyCode) return "Please log in first to view your offline sales data.";
-
-    let tableName = `sl_head${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
-    if (!tableExists) {
-      tableName = `sl_transaction${fyCode}`;
-      tableExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tableName);
-    }
-    if (!tableExists)
+    const tableName = resolveTxTable(fyCode);
+    if (!tableName)
       return "No sales data found for the current financial year.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns(tableName);
     const timeCol = columns.includes("time")
       ? "time"
       : columns.includes("created_at")
@@ -245,22 +361,27 @@ function handleSales(text, fyCode) {
           ? "total_amount"
           : "0";
 
-    const rows = db
-      .prepare(
-        `SELECT ${paymentCol} as payment_mode, SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime') GROUP BY ${paymentCol} ORDER BY total DESC`,
-      )
-      .all();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT ${paymentCol} as payment_mode, SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime') GROUP BY ${paymentCol} ORDER BY total DESC`,
+        )
+        .all();
 
-    if (!rows || rows.length === 0) return "No sales recorded yet for today.";
+      if (!rows || rows.length === 0) return "No sales recorded yet for today.";
 
-    let response = `💳 Today's Payment Breakdown:\n`;
-    rows.forEach((row) => {
-      const mode = row.payment_mode
-        ? row.payment_mode.toUpperCase()
-        : "UNKNOWN";
-      response += `- ${mode}: ₹${(row.total || 0).toFixed(2)} (${row.count} bills)\n`;
-    });
-    return response;
+      let response = `💳 Today's Payment Breakdown:\n`;
+      rows.forEach((row) => {
+        const mode = row.payment_mode
+          ? row.payment_mode.toUpperCase()
+          : "UNKNOWN";
+        response += `- ${mode}: ₹${(row.total || 0).toFixed(2)} (${row.count} bills)\n`;
+      });
+      return response;
+    } catch (e) {
+      console.error("Chatbot: Payment breakdown query failed", e.message);
+      return "Failed to retrieve payment breakdown.";
+    }
   }
 
   // Top Products
@@ -268,25 +389,11 @@ function handleSales(text, fyCode) {
     fuzzyIncludes(text, "top product") ||
     fuzzyIncludes(text, "best seller")
   ) {
-    if (!fyCode) return "Please log in first to view top products.";
-
-    let tableName = `sl_head${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
-    if (!tableExists) {
-      tableName = `sl_transaction${fyCode}`;
-      tableExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tableName);
-    }
-    if (!tableExists)
+    const tableName = resolveTxTable(fyCode);
+    if (!tableName)
       return "No sales data found for the current financial year.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns(tableName);
     const timeCol = columns.includes("time")
       ? "time"
       : columns.includes("created_at")
@@ -297,69 +404,71 @@ function handleSales(text, fyCode) {
     if (!timeCol || !cartCol)
       return "Required sales data is not available offline.";
 
-    const rows = db
-      .prepare(
-        `SELECT ${cartCol} as cart_items FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime')`,
-      )
-      .all();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT ${cartCol} as cart_items FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime')`,
+        )
+        .all();
 
-    if (!rows || rows.length === 0)
-      return "No sales recorded yet for today to determine top products.";
+      if (!rows || rows.length === 0)
+        return "No sales recorded yet for today to determine top products.";
 
-    const productCounts = {};
-    rows.forEach((row) => {
-      try {
-        const items =
-          typeof row.cart_items === "string"
-            ? JSON.parse(row.cart_items)
-            : row.cart_items;
-        if (Array.isArray(items)) {
-          items.forEach((item) => {
-            const name = item.item_name || item.itemName || "Unknown Item";
-            const qty = Number(item.qty || 1);
-            productCounts[name] = (productCounts[name] || 0) + qty;
-          });
+      const productCounts = {};
+      rows.forEach((row) => {
+        try {
+          const items =
+            typeof row.cart_items === "string"
+              ? JSON.parse(row.cart_items)
+              : row.cart_items;
+          if (Array.isArray(items)) {
+            items.forEach((item) => {
+              const name = item.item_name || item.itemName || "Unknown Item";
+              const qty = Number(item.qty || 1);
+              productCounts[name] = (productCounts[name] || 0) + qty;
+            });
+          }
+        } catch (e) {
+          console.error("Chatbot: JSON parse error top products", e.message);
         }
-      } catch (e) {}
-    });
+      });
 
-    const sorted = Object.entries(productCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5);
-    if (sorted.length === 0) return "No item details found in today's sales.";
+      const sorted = Object.entries(productCounts)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5);
+      if (sorted.length === 0) return "No item details found in today's sales.";
 
-    let response = "📈 Today's Top Products:\n";
-    sorted.forEach(([name, qty]) => {
-      response += `- ${name}: ${qty} sold\n`;
-    });
-    return response;
+      let response = "📈 Today's Top Products:\n";
+      sorted.forEach(([name, qty]) => {
+        response += `- ${name}: ${qty} sold\n`;
+      });
+      return response;
+    } catch (e) {
+      console.error("Chatbot: Top products query failed", e.message);
+      return "Failed to retrieve top products.";
+    }
   }
 
   return null;
 }
 
-function handleBills(text, fyCode) {
+function handleBills(text, fyCode, context) {
   // Last Bill Details
   if (
     fuzzyIncludes(text, "last bill") ||
     fuzzyIncludes(text, "recent bill") ||
     fuzzyIncludes(text, "last sale")
   ) {
-    if (!fyCode) return "Please log in first.";
+    if (!fyCode || !/^[a-zA-Z0-9_]+$/.test(fyCode))
+      return "Please log in first.";
 
     const tablesToCheck = [`sl_head${fyCode}`, `sl_transaction${fyCode}`];
     let lastBill = null;
     let timeStr = "";
 
     for (const tName of tablesToCheck) {
-      const tExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tName);
-      if (tExists) {
-        const columns = db
-          .prepare(`PRAGMA table_info(${tName})`)
-          .all()
-          .map((c) => c.name.toLowerCase());
+      if (checkTableExists(tName)) {
+        const columns = getColumns(tName);
         let billCol = null;
         if (columns.includes("bill_no")) billCol = "bill_no";
         else if (columns.includes("invoice_no")) billCol = "invoice_no";
@@ -386,19 +495,23 @@ function handleBills(text, fyCode) {
                 ? "total_amount"
                 : "0";
 
-          const bill = db
-            .prepare(
-              `SELECT ${billCol} as bill_no, ${grandTotalCol} as grand_total, ${paymentCol} as payment_mode, ${timeCol} as time FROM ${tName} ORDER BY ${timeCol} DESC LIMIT 1`,
-            )
-            .get();
+          try {
+            const bill = db
+              .prepare(
+                `SELECT ${billCol} as bill_no, ${grandTotalCol} as grand_total, ${paymentCol} as payment_mode, ${timeCol} as time FROM ${tName} ORDER BY ${timeCol} DESC LIMIT 1`,
+              )
+              .get();
 
-          if (bill) {
-            lastBill = bill;
-            timeStr = new Date(bill.time).toLocaleTimeString("en-IN", {
-              hour: "2-digit",
-              minute: "2-digit",
-            });
-            break;
+            if (bill) {
+              lastBill = bill;
+              timeStr = new Date(bill.time).toLocaleTimeString("en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+              break;
+            }
+          } catch (e) {
+            console.error("Chatbot: Last bill query failed", e.message);
           }
         }
       }
@@ -409,25 +522,37 @@ function handleBills(text, fyCode) {
   }
 
   // Specific Bill Query
+  let specificBillNo = null;
   const billMatch = text.match(
-    /(?:detail|info|show|find|search)?\s*(?:of\s+)?(?:bill|invoice|receipt)\s+([a-z0-9-]+)/i,
+    /(?:detail|info|show|find|search|about)?\s*(?:of\s+)?(?:bill|invoice|receipt)\s+([a-zA-Z0-9-]+)/i,
   );
   if (billMatch && billMatch[1]) {
-    const billNo = billMatch[1].trim();
-    if (!fyCode) return "Please log in first.";
+    specificBillNo = billMatch[1].trim();
+  } else if (
+    (fuzzyIncludes(text, "bill") ||
+      fuzzyIncludes(text, "invoice") ||
+      fuzzyIncludes(text, "receipt")) &&
+    context.lastBillNo &&
+    !fuzzyIncludes(text, "last") &&
+    !fuzzyIncludes(text, "recent") &&
+    !fuzzyIncludes(text, "pending") &&
+    !fuzzyIncludes(text, "sync")
+  ) {
+    specificBillNo = context.lastBillNo;
+  }
+
+  if (specificBillNo) {
+    context.lastBillNo = specificBillNo;
+    const billNo = specificBillNo;
+    if (!fyCode || !/^[a-zA-Z0-9_]+$/.test(fyCode))
+      return "Please log in first.";
 
     const tablesToCheck = [`sl_head${fyCode}`, `sl_transaction${fyCode}`];
     let foundBill = null;
 
     for (const tName of tablesToCheck) {
-      const tExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tName);
-      if (tExists) {
-        const columns = db
-          .prepare(`PRAGMA table_info(${tName})`)
-          .all()
-          .map((c) => c.name.toLowerCase());
+      if (checkTableExists(tName)) {
+        const columns = getColumns(tName);
         let billCol = null;
         if (columns.includes("bill_no")) billCol = "bill_no";
         else if (columns.includes("invoice_no")) billCol = "invoice_no";
@@ -435,14 +560,18 @@ function handleBills(text, fyCode) {
         else if (columns.includes("invoiceno")) billCol = "invoiceno";
 
         if (billCol) {
-          const bill = db
-            .prepare(
-              `SELECT * FROM ${tName} WHERE LOWER(${billCol}) = LOWER(?)`,
-            )
-            .get(billNo);
-          if (bill) {
-            foundBill = bill;
-            break;
+          try {
+            const bill = db
+              .prepare(
+                `SELECT * FROM ${tName} WHERE LOWER(${billCol}) = LOWER(?)`,
+              )
+              .get(billNo);
+            if (bill) {
+              foundBill = bill;
+              break;
+            }
+          } catch (e) {
+            console.error("Chatbot: Find bill error", e.message);
           }
         }
       }
@@ -468,6 +597,12 @@ function handleBills(text, fyCode) {
       billNo;
 
     return `🧾 Bill ${returnedBillNo.toUpperCase()}:\n- Amount: ₹${Number(amount).toFixed(2)}\n- Items Qty: ${qty}\n- Mode: ${mode.toUpperCase()}\n- Date: ${timeStr}`;
+  } else if (
+    fuzzyIncludes(text, "bill") ||
+    fuzzyIncludes(text, "invoice") ||
+    fuzzyIncludes(text, "receipt")
+  ) {
+    return "Please specify a bill number to check its details. For example: 'Details of bill B-101'";
   }
 
   return null;
@@ -484,44 +619,32 @@ function handleSync(text, fyCode) {
       fuzzyIncludes(text, "how many") ||
       fuzzyIncludes(text, "status"))
   ) {
-    if (!fyCode) return "Please log in to check sync status.";
+    const tableName = resolveTxTable(fyCode);
+    if (!tableName)
+      return "You have 0 transactions waiting in the offline queue to sync with the server.";
 
-    let tableName = `sl_transaction${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
-
-    if (!tableExists) {
-      tableName = `sl_head${fyCode}`;
-      tableExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(tableName);
-    }
-
-    if (tableExists) {
-      let count = 0;
+    let count = 0;
+    try {
+      count =
+        db
+          .prepare(
+            `SELECT COUNT(*) as count FROM ${tableName} WHERE sync_status = 0`,
+          )
+          .get()?.count || 0;
+    } catch (e) {
       try {
         count =
           db
             .prepare(
-              `SELECT COUNT(*) as count FROM ${tableName} WHERE sync_status = 0`,
+              `SELECT COUNT(*) as count FROM ${tableName} WHERE synced = 0`,
             )
             .get()?.count || 0;
-      } catch (e) {
-        try {
-          count =
-            db
-              .prepare(
-                `SELECT COUNT(*) as count FROM ${tableName} WHERE synced = 0`,
-              )
-              .get()?.count || 0;
-        } catch (e2) {
-          count = 0;
-        }
+      } catch (e2) {
+        console.error("Chatbot: Checking pending synced error:", e2.message);
+        count = 0;
       }
-      return `You have ${count} transactions waiting in the offline queue to sync with the server.`;
     }
-    return "You have 0 transactions waiting in the offline queue to sync with the server.";
+    return `You have ${count} transactions waiting in the offline queue to sync with the server.`;
   }
 
   // Sync Dashboard Summary (All Data)
@@ -534,16 +657,15 @@ function handleSync(text, fyCode) {
   ) {
     const getCount = (table) => {
       try {
-        const exists = db
-          .prepare(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
-          )
-          .get(table);
-        return exists
-          ? db.prepare(`SELECT COUNT(*) as count FROM ${table}`).get()?.count ||
-              0
-          : 0;
+        if (!checkTableExists(table)) return 0;
+        return (
+          db.prepare(`SELECT COUNT(*) as count FROM ${table}`).get()?.count || 0
+        );
       } catch (e) {
+        console.error(
+          `Chatbot: Dashboard stats error for ${table}:`,
+          e.message,
+        );
         return 0;
       }
     };
@@ -555,21 +677,8 @@ function handleSync(text, fyCode) {
 
     let pending = 0;
     if (fyCode) {
-      let txTable = `sl_transaction${fyCode}`;
-      let txExists = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-        .get(txTable);
-
-      if (!txExists) {
-        txTable = `sl_head${fyCode}`;
-        txExists = db
-          .prepare(
-            `SELECT name FROM sqlite_master WHERE type='table' AND name=?`,
-          )
-          .get(txTable);
-      }
-
-      if (txExists) {
+      const txTable = resolveTxTable(fyCode);
+      if (txTable) {
         try {
           pending =
             db
@@ -586,6 +695,7 @@ function handleSync(text, fyCode) {
                 )
                 .get()?.count || 0;
           } catch (e2) {
+            console.error("Chatbot: Dashboard stats sync error:", e2.message);
             pending = 0;
           }
         }
@@ -598,33 +708,36 @@ function handleSync(text, fyCode) {
   return null;
 }
 
-function handleStockAndItems(text) {
+function handleStockAndItems(text, context) {
   // Low Stock
   if (
     fuzzyIncludes(text, "low stock") ||
     fuzzyIncludes(text, "low inventory") ||
     fuzzyIncludes(text, "stock alert")
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='wms_stock_in_hand'`,
-      )
-      .get();
+    const exists = checkTableExists("wms_stock_in_hand");
     if (!exists) return "Stock data is not available offline yet.";
 
-    const rows = db
-      .prepare(
-        `SELECT Item_Name as item_name, SUM(Stock_Qty) as total_qty FROM wms_stock_in_hand GROUP BY Item_Name HAVING SUM(Stock_Qty) > 0 AND SUM(Stock_Qty) <= 5 ORDER BY total_qty ASC LIMIT 5`,
-      )
-      .all();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT Item_Name as item_name, SUM(Stock_Qty) as total_qty FROM wms_stock_in_hand GROUP BY Item_Name HAVING SUM(Stock_Qty) > 0 AND SUM(Stock_Qty) <= 5 ORDER BY total_qty ASC LIMIT 5`,
+        )
+        .all();
 
-    if (!rows || rows.length === 0)
-      return "Great news! You don't have any items with critically low stock.";
+      if (!rows || rows.length === 0)
+        return "Great news! You don't have any items with critically low stock.";
 
-    let response =
-      "⚠️ Items with Low Stock (5 or fewer units):\n" +
-      rows.map((r) => `- ${r.item_name}: ${r.total_qty} units left`).join("\n");
-    return response;
+      let response =
+        "⚠️ Items with Low Stock (5 or fewer units):\n" +
+        rows
+          .map((r) => `- ${r.item_name}: ${r.total_qty} units left`)
+          .join("\n");
+      return response;
+    } catch (e) {
+      console.error("Chatbot: Low stock query failed:", e.message);
+      return "Failed to fetch low stock items.";
+    }
   }
 
   // Out of Stock
@@ -633,26 +746,27 @@ function handleStockAndItems(text) {
     fuzzyIncludes(text, "zero stock") ||
     fuzzyIncludes(text, "empty stock")
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='wms_stock_in_hand'`,
-      )
-      .get();
+    const exists = checkTableExists("wms_stock_in_hand");
     if (!exists) return "Stock data is not available offline yet.";
 
-    const rows = db
-      .prepare(
-        `SELECT Item_Name as item_name, SUM(Stock_Qty) as total_qty FROM wms_stock_in_hand GROUP BY Item_Name HAVING SUM(Stock_Qty) <= 0 ORDER BY total_qty ASC LIMIT 10`,
-      )
-      .all();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT Item_Name as item_name, SUM(Stock_Qty) as total_qty FROM wms_stock_in_hand GROUP BY Item_Name HAVING SUM(Stock_Qty) <= 0 ORDER BY total_qty ASC LIMIT 10`,
+        )
+        .all();
 
-    if (!rows || rows.length === 0)
-      return "Great news! You don't have any items completely out of stock.";
+      if (!rows || rows.length === 0)
+        return "Great news! You don't have any items completely out of stock.";
 
-    return (
-      "🚨 Out of Stock Alerts (0 units or less):\n" +
-      rows.map((r) => `- ${r.item_name} (${r.total_qty} units)`).join("\n")
-    );
+      return (
+        "🚨 Out of Stock Alerts (0 units or less):\n" +
+        rows.map((r) => `- ${r.item_name} (${r.total_qty} units)`).join("\n")
+      );
+    } catch (e) {
+      console.error("Chatbot: Out of stock query failed:", e.message);
+      return "Failed to fetch out of stock items.";
+    }
   }
 
   // Total Stock Inventory
@@ -660,29 +774,57 @@ function handleStockAndItems(text) {
     fuzzyIncludes(text, "total stock") ||
     fuzzyIncludes(text, "how much stock")
   ) {
-    const result = db
-      .prepare(`SELECT SUM(Stock_Qty) as total FROM wms_stock_in_hand`)
-      .get();
-    return `You currently have ${result?.total || 0} units of stock available in your local database.`;
+    if (!checkTableExists("wms_stock_in_hand"))
+      return "Stock data is not available offline yet.";
+    try {
+      const result = db
+        .prepare(`SELECT SUM(Stock_Qty) as total FROM wms_stock_in_hand`)
+        .get();
+      return `You currently have ${result?.total || 0} units of stock available in your local database.`;
+    } catch (e) {
+      console.error("Chatbot: Total stock query failed:", e.message);
+      return "Failed to fetch total stock.";
+    }
   }
 
   // Specific Item Stock
+  let stockItemCode = null;
   const specificStockMatch = text.match(
-    /(?:total\s+)?stock\s+(?:in|of|for)?\s*([a-z0-9_-]+)/i,
+    /(?:total\s+)?stocks?\s+(?:in|of|for|about)?\s*([a-zA-Z0-9_-]+)/i,
   );
   if (specificStockMatch && specificStockMatch[1]) {
-    const itemCode = specificStockMatch[1].trim();
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='wms_stock_in_hand'`,
-      )
-      .get();
+    stockItemCode = specificStockMatch[1].trim();
+  } else if (
+    (fuzzyIncludes(text, "stock") || fuzzyIncludes(text, "inventory")) &&
+    context.lastItemCode &&
+    !fuzzyIncludes(text, "total stock") &&
+    !fuzzyIncludes(text, "low stock") &&
+    !fuzzyIncludes(text, "out of stock") &&
+    !fuzzyIncludes(text, "zero stock") &&
+    !fuzzyIncludes(text, "empty stock")
+  ) {
+    stockItemCode = context.lastItemCode;
+  }
+
+  if (
+    stockItemCode &&
+    ![
+      "inventory",
+      "alert",
+      "alerts",
+      "total",
+      "low",
+      "out",
+      "zero",
+      "empty",
+    ].includes(stockItemCode.toLowerCase())
+  ) {
+    context.lastItemCode = stockItemCode;
+    const itemCode = stockItemCode;
+    const exists = checkTableExists("wms_stock_in_hand");
     if (!exists) return "Stock data is not available offline yet.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(wms_stock_in_hand)`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns("wms_stock_in_hand");
     let whereClauses = [];
     let params = [];
 
@@ -698,47 +840,62 @@ function handleStockAndItems(text) {
     if (whereClauses.length === 0)
       return "Item code columns not found in stock database.";
 
-    const rows = db
-      .prepare(
-        `SELECT Lot_MRP, SUM(Stock_Qty) as total_qty, MAX(Item_Name) as item_name FROM wms_stock_in_hand WHERE ${whereClauses.join(" OR ")} GROUP BY Lot_MRP`,
-      )
-      .all(...params);
+    try {
+      const rows = db
+        .prepare(
+          `SELECT Lot_MRP, SUM(Stock_Qty) as total_qty, MAX(Item_Name) as item_name FROM wms_stock_in_hand WHERE ${whereClauses.join(" OR ")} GROUP BY Lot_MRP`,
+        )
+        .all(...params);
 
-    if (!rows || rows.length === 0)
-      return `No stock found for item '${itemCode}' in your local database.`;
+      if (!rows || rows.length === 0)
+        return `No stock found for item '${itemCode}' in your local database.`;
 
-    const itemName = rows[0].item_name || itemCode;
-    let response = `📦 Stock for ${itemName} (${itemCode.toUpperCase()}):\n`;
-    let grandTotal = 0;
+      const itemName = rows[0].item_name || itemCode;
+      let response = `📦 Stock for ${itemName} (${itemCode.toUpperCase()}):\n`;
+      let grandTotal = 0;
 
-    rows.forEach((row) => {
-      response += `- MRP ₹${row.Lot_MRP}: ${row.total_qty} units\n`;
-      grandTotal += row.total_qty;
-    });
+      rows.forEach((row) => {
+        response += `- MRP ₹${row.Lot_MRP}: ${row.total_qty} units\n`;
+        grandTotal += row.total_qty;
+      });
 
-    if (rows.length > 1) {
-      response += `\nTotal across all MRPs: ${grandTotal} units.`;
+      if (rows.length > 1) {
+        response += `\nTotal across all MRPs: ${grandTotal} units.`;
+      }
+      return response;
+    } catch (e) {
+      console.error("Chatbot: Specific stock query failed:", e.message);
+      return "Failed to fetch item stock data.";
     }
-    return response;
+  } else if (fuzzyIncludes(text, "stock") || fuzzyIncludes(text, "inventory")) {
+    return "Please specify an item code to check its stock. For example: 'Stock of [Item Code]'";
   }
 
   // Item Details (Price / MRP)
+  let detailsItemCode = null;
   const itemDetailsMatch = text.match(
-    /(?:price|mrp|cost|detail|info)s?\s+(?:of|for|on)?\s*([a-z0-9_-]+)/i,
+    /(?:price|mrp|cost|detail|info|about)s?\s+(?:of|for|on|about)?\s*([a-zA-Z0-9_-]+)/i,
   );
   if (itemDetailsMatch && itemDetailsMatch[1]) {
-    const itemCode = itemDetailsMatch[1].trim();
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='items'`,
-      )
-      .get();
+    detailsItemCode = itemDetailsMatch[1].trim();
+  } else if (
+    (fuzzyIncludes(text, "price") ||
+      fuzzyIncludes(text, "mrp") ||
+      fuzzyIncludes(text, "cost") ||
+      fuzzyIncludes(text, "details") ||
+      fuzzyIncludes(text, "info")) &&
+    context.lastItemCode
+  ) {
+    detailsItemCode = context.lastItemCode;
+  }
+
+  if (detailsItemCode) {
+    context.lastItemCode = detailsItemCode;
+    const itemCode = detailsItemCode;
+    const exists = checkTableExists("items");
     if (!exists) return "Item data is not available offline yet.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(items)`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns("items");
     let whereClauses = [];
     let params = [];
 
@@ -754,24 +911,35 @@ function handleStockAndItems(text) {
     if (whereClauses.length === 0)
       return "Item code column not found in database.";
 
-    const rows = db
-      .prepare(`SELECT * FROM items WHERE ${whereClauses.join(" OR ")}`)
-      .all(...params);
+    try {
+      const rows = db
+        .prepare(`SELECT * FROM items WHERE ${whereClauses.join(" OR ")}`)
+        .all(...params);
 
-    if (rows && rows.length > 0) {
-      const item = rows[0];
-      const itemName =
-        item.itemName || item.Item_Name || item.item_name || "Unknown";
-      const mrp = item.mrp || item.MRP || item.Mrp || 0;
-      const price =
-        item.price || item.sale_price || item.Sale_Price || item.Rate || 0;
+      if (rows && rows.length > 0) {
+        const item = rows[0];
+        const itemName =
+          item.itemName || item.Item_Name || item.item_name || "Unknown";
+        const mrp = item.mrp || item.MRP || item.Mrp || 0;
+        const price =
+          item.price || item.sale_price || item.Sale_Price || item.Rate || 0;
 
-      const imageUrl = item.image_url || item.imageUrl || null;
-      const imgResponse = imageUrl ? `\n[IMAGE:${imageUrl}]` : "";
+        const imageUrl = item.image_url || item.imageUrl || null;
+        const imgResponse = imageUrl ? `\n[IMAGE:${imageUrl}]` : "";
 
-      return `🏷️ Item Details for ${itemCode.toUpperCase()}:\n- Name: ${itemName}\n- MRP: ₹${Number(mrp).toFixed(2)}\n- Sale Price: ₹${Number(price).toFixed(2)}${imgResponse}`;
+        return `🏷️ Item Details for ${itemCode.toUpperCase()}:\n- Name: ${itemName}\n- MRP: ₹${Number(mrp).toFixed(2)}\n- Sale Price: ₹${Number(price).toFixed(2)}${imgResponse}`;
+      }
+    } catch (e) {
+      console.error("Chatbot: Item price query failed:", e.message);
+      return "Failed to fetch item details.";
     }
     return `No item found for code '${itemCode.toUpperCase()}' in the local database.`;
+  } else if (
+    fuzzyIncludes(text, "price") ||
+    fuzzyIncludes(text, "mrp") ||
+    fuzzyIncludes(text, "cost")
+  ) {
+    return "Please specify an item code to check its price. For example: 'Price of [Item Code]'";
   }
 
   return null;
@@ -785,13 +953,9 @@ function handleMasterData(text) {
       fuzzyIncludes(text, "how many") ||
       fuzzyIncludes(text, "count"))
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='items'`,
-      )
-      .get();
+    const exists = checkTableExists("items");
     const count = exists
-      ? db.prepare(`SELECT COUNT(*) as count FROM items`).get()?.count
+      ? db.prepare(`SELECT COUNT(*) as count FROM items`).get()?.count || 0
       : 0;
     return `You have ${count} items synced in your local database.`;
   }
@@ -802,13 +966,9 @@ function handleMasterData(text) {
       fuzzyIncludes(text, "how many") ||
       fuzzyIncludes(text, "count"))
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='branches'`,
-      )
-      .get();
+    const exists = checkTableExists("branches");
     const count = exists
-      ? db.prepare(`SELECT COUNT(*) as count FROM branches`).get()?.count
+      ? db.prepare(`SELECT COUNT(*) as count FROM branches`).get()?.count || 0
       : 0;
     return `You have ${count} branches available in your local database.`;
   }
@@ -819,13 +979,10 @@ function handleMasterData(text) {
       fuzzyIncludes(text, "how many") ||
       fuzzyIncludes(text, "count"))
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='m99_reg_offer'`,
-      )
-      .get();
+    const exists = checkTableExists("m99_reg_offer");
     const count = exists
-      ? db.prepare(`SELECT COUNT(*) as count FROM m99_reg_offer`).get()?.count
+      ? db.prepare(`SELECT COUNT(*) as count FROM m99_reg_offer`).get()
+          ?.count || 0
       : 0;
     return `You have ${count} active schemes/offers synced locally.`;
   }
@@ -833,7 +990,7 @@ function handleMasterData(text) {
   return null;
 }
 
-function handleSchemes(text) {
+function handleSchemes(text, context) {
   // Scheme Analytics
   if (
     fuzzyIncludes(text, "scheme analytic") ||
@@ -843,20 +1000,13 @@ function handleSchemes(text) {
     fuzzyIncludes(text, "scheme insight") ||
     fuzzyIncludes(text, "offer insight")
   ) {
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='m99_reg_offer'`,
-      )
-      .get();
+    const exists = checkTableExists("m99_reg_offer");
     if (!exists) return "Scheme data is not available offline yet.";
 
     const total =
       db.prepare(`SELECT COUNT(*) as count FROM m99_reg_offer`).get()?.count ||
       0;
-    const columns = db
-      .prepare(`PRAGMA table_info(m99_reg_offer)`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns("m99_reg_offer");
 
     let activeCount = total;
     if (columns.includes("end_date")) {
@@ -868,19 +1018,21 @@ function handleSchemes(text) {
           .get()?.count || total;
     }
 
-    let typeBreakdown;
-    if (columns.includes("end_date")) {
-      typeBreakdown = db
-        .prepare(
-          `SELECT schm_type, COUNT(*) as count, SUM(CASE WHEN date(end_date) >= date('now') THEN 1 ELSE 0 END) as active_count FROM m99_reg_offer GROUP BY schm_type ORDER BY count DESC`,
-        )
-        .all();
-    } else {
-      typeBreakdown = db
-        .prepare(
-          `SELECT schm_type, COUNT(*) as count FROM m99_reg_offer GROUP BY schm_type ORDER BY count DESC`,
-        )
-        .all();
+    let typeBreakdown = [];
+    if (columns.includes("schm_type")) {
+      if (columns.includes("end_date")) {
+        typeBreakdown = db
+          .prepare(
+            `SELECT schm_type, COUNT(*) as count, SUM(CASE WHEN date(end_date) >= date('now') THEN 1 ELSE 0 END) as active_count FROM m99_reg_offer GROUP BY schm_type ORDER BY count DESC`,
+          )
+          .all();
+      } else {
+        typeBreakdown = db
+          .prepare(
+            `SELECT schm_type, COUNT(*) as count FROM m99_reg_offer GROUP BY schm_type ORDER BY count DESC`,
+          )
+          .all();
+      }
     }
 
     let response = `📈 Scheme Analytics:\n- Total Schemes Synced: ${total}\n`;
@@ -912,55 +1064,78 @@ function handleSchemes(text) {
   }
 
   // Specific Item Schemes
+  let schemeItemCode = null;
   const itemSchemeMatch = text.match(
-    /(?:what is the\s+)?(?:which\s+)?(?:scheme|offer)s?(?:\s+is)?(?:\s+applied)?\s+(?:(?:for|on|in|to)\s+)?([a-z0-9_-]+)/i,
+    /(?:what is the\s+)?(?:which\s+)?(?:scheme|offer)s?(?:\s+is)?(?:\s+applied)?\s+(?:(?:for|on|in|to)\s+)?([a-zA-Z0-9_-]+)/i,
   );
-  if (itemSchemeMatch && itemSchemeMatch[1]) {
-    const itemCode = itemSchemeMatch[1].trim();
-    const exists = db
-      .prepare(
-        `SELECT name FROM sqlite_master WHERE type='table' AND name='m99_reg_offer'`,
-      )
-      .get();
+  if (
+    itemSchemeMatch &&
+    itemSchemeMatch[1] &&
+    !["analytic", "insight", "summary", "stat"].includes(
+      itemSchemeMatch[1].toLowerCase(),
+    )
+  ) {
+    schemeItemCode = itemSchemeMatch[1].trim();
+  } else if (
+    (fuzzyIncludes(text, "scheme") || fuzzyIncludes(text, "offer")) &&
+    context.lastItemCode &&
+    !fuzzyIncludes(text, "total") &&
+    !fuzzyIncludes(text, "analytic") &&
+    !fuzzyIncludes(text, "insight") &&
+    !fuzzyIncludes(text, "summary") &&
+    !fuzzyIncludes(text, "stat")
+  ) {
+    schemeItemCode = context.lastItemCode;
+  }
+
+  if (schemeItemCode) {
+    context.lastItemCode = schemeItemCode;
+    const itemCode = schemeItemCode;
+    const exists = checkTableExists("m99_reg_offer");
     if (!exists) return "Scheme data is not available offline yet.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(m99_reg_offer)`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns("m99_reg_offer");
     let codeCol = null;
     if (columns.includes("itm_code")) codeCol = "itm_code";
     else if (columns.includes("item_code")) codeCol = "item_code";
     if (!codeCol) return "Item code column not found in scheme database.";
 
-    const rows = db
-      .prepare(
-        `SELECT schm_camp_grp, schm_type, group_name FROM m99_reg_offer WHERE LOWER(${codeCol}) = LOWER(?)`,
-      )
-      .all(itemCode);
+    try {
+      const rows = db
+        .prepare(
+          `SELECT * FROM m99_reg_offer WHERE LOWER(${codeCol}) = LOWER(?)`,
+        )
+        .all(itemCode);
 
-    if (!rows || rows.length === 0) {
-      return `No active schemes found for item '${itemCode.toUpperCase()}'.`;
+      if (!rows || rows.length === 0) {
+        return `No active schemes found for item '${itemCode.toUpperCase()}'.`;
+      }
+
+      let response = `🏷️ Offers for ${itemCode.toUpperCase()}:\n`;
+      const typeNames = {
+        1: "Flat Discount",
+        2: "Percentage Discount",
+        3: "Promo Price (PP)",
+        4: "Buy X Get Y",
+        5: "Combo Offer",
+        6: "Fixed Markdown",
+      };
+
+      rows.forEach((row) => {
+        const schemeName =
+          row.group_name || row.schm_camp_grp || "Unnamed Scheme";
+        const typeName =
+          typeNames[row.schm_type] || `Type ${row.schm_type || "Unknown"}`;
+        response += `- ${schemeName} (${typeName})\n`;
+      });
+
+      return response;
+    } catch (e) {
+      console.error("Chatbot: Offers query failed:", e.message);
+      return "Failed to fetch offers for this item.";
     }
-
-    let response = `🏷️ Offers for ${itemCode.toUpperCase()}:\n`;
-    const typeNames = {
-      1: "Flat Discount",
-      2: "Percentage Discount",
-      3: "Promo Price (PP)",
-      4: "Buy X Get Y",
-      5: "Combo Offer",
-      6: "Fixed Markdown",
-    };
-
-    rows.forEach((row) => {
-      const schemeName =
-        row.group_name || row.schm_camp_grp || "Unnamed Scheme";
-      const typeName = typeNames[row.schm_type] || `Type ${row.schm_type}`;
-      response += `- ${schemeName} (${typeName})\n`;
-    });
-
-    return response;
+  } else if (fuzzyIncludes(text, "scheme") || fuzzyIncludes(text, "offer")) {
+    return "Please specify an item code to check its offers. For example: 'Offers on [Item Code]'";
   }
 
   return null;
@@ -976,20 +1151,13 @@ function handleInsights(text, fyCode) {
     if (!fyCode) return "Please log in first to view insights.";
 
     let tableName = `sl_head${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
+    let tableExists = checkTableExists(tableName);
     if (!tableExists) tableName = `sl_transaction${fyCode}`;
-    tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
+    tableExists = checkTableExists(tableName);
     if (!tableExists)
       return "No sales data found for the current financial year.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns(tableName);
     const timeCol = columns.includes("time")
       ? "time"
       : columns.includes("created_at")
@@ -1004,15 +1172,21 @@ function handleInsights(text, fyCode) {
 
     if (!timeCol || !hourCol) return "Hour tracking is not available offline.";
 
-    const result = db
-      .prepare(
-        `SELECT ${hourCol} as hour_range, SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime') GROUP BY ${hourCol} ORDER BY total DESC LIMIT 1`,
-      )
-      .get();
+    try {
+      const result = db
+        .prepare(
+          `SELECT ${hourCol} as hour_range, SUM(${grandTotalCol}) as total, COUNT(*) as count FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime') GROUP BY ${hourCol} ORDER BY total DESC LIMIT 1`,
+        )
+        .get();
 
-    if (!result) return "Not enough sales data today to determine a peak hour.";
+      if (!result)
+        return "Not enough sales data today to determine a peak hour.";
 
-    return `⏱️ Today's Peak Hour is **${result.hour_range}**!\n- Revenue: ₹${(result.total || 0).toFixed(2)}\n- Bills Generated: ${result.count}\n\n💡 Pro Tip: Make sure your counters are fully staffed during this time!`;
+      return `⏱️ Today's Peak Hour is **${result.hour_range}**!\n- Revenue: ₹${(result.total || 0).toFixed(2)}\n- Bills Generated: ${result.count}\n\n💡 Pro Tip: Make sure your counters are fully staffed during this time!`;
+    } catch (e) {
+      console.error("Chatbot: Peak hour query failed:", e.message);
+      return "Failed to fetch peak hour insights.";
+    }
   }
 
   // Sales Trend (Growth/Decline) vs Yesterday
@@ -1025,20 +1199,13 @@ function handleInsights(text, fyCode) {
     if (!fyCode) return "Please log in first to view insights.";
 
     let tableName = `sl_head${fyCode}`;
-    let tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
+    let tableExists = checkTableExists(tableName);
     if (!tableExists) tableName = `sl_transaction${fyCode}`;
-    tableExists = db
-      .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`)
-      .get(tableName);
+    tableExists = checkTableExists(tableName);
     if (!tableExists)
       return "No sales data found for the current financial year.";
 
-    const columns = db
-      .prepare(`PRAGMA table_info(${tableName})`)
-      .all()
-      .map((c) => c.name.toLowerCase());
+    const columns = getColumns(tableName);
     const timeCol = columns.includes("time")
       ? "time"
       : columns.includes("created_at")
@@ -1050,33 +1217,38 @@ function handleInsights(text, fyCode) {
         ? "net_amount"
         : "0";
 
-    const todayResult = db
-      .prepare(
-        `SELECT SUM(${grandTotalCol}) as total FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime')`,
-      )
-      .get();
-    const yesterdayResult = db
-      .prepare(
-        `SELECT SUM(${grandTotalCol}) as total FROM ${tableName} WHERE date(${timeCol}) = date('now', '-1 day', 'localtime')`,
-      )
-      .get();
+    try {
+      const todayResult = db
+        .prepare(
+          `SELECT SUM(${grandTotalCol}) as total FROM ${tableName} WHERE date(${timeCol}) = date('now', 'localtime')`,
+        )
+        .get();
+      const yesterdayResult = db
+        .prepare(
+          `SELECT SUM(${grandTotalCol}) as total FROM ${tableName} WHERE date(${timeCol}) = date('now', '-1 day', 'localtime')`,
+        )
+        .get();
 
-    const today = todayResult?.total || 0;
-    const yesterday = yesterdayResult?.total || 0;
+      const today = todayResult?.total || 0;
+      const yesterday = yesterdayResult?.total || 0;
 
-    if (yesterday === 0) {
-      return `Yesterday's sales were ₹0. Today you are at ₹${today.toFixed(2)}. You're already doing infinitely better! 🚀`;
-    }
+      if (yesterday === 0) {
+        return `Yesterday's sales were ₹0. Today you are at ₹${today.toFixed(2)}. You're already doing infinitely better! 🚀`;
+      }
 
-    const diff = today - yesterday;
-    const percent = (Math.abs(diff) / yesterday) * 100;
+      const diff = today - yesterday;
+      const percent = (Math.abs(diff) / yesterday) * 100;
 
-    if (diff > 0) {
-      return `📈 **Sales are UP!**\nToday's sales (₹${today.toFixed(2)}) are **${percent.toFixed(1)}% higher** than yesterday (₹${yesterday.toFixed(2)}). Great job! 🚀`;
-    } else if (diff < 0) {
-      return `📉 **Sales are Down**\nToday's sales (₹${today.toFixed(2)}) are currently **${percent.toFixed(1)}% lower** than yesterday (₹${yesterday.toFixed(2)}).`;
-    } else {
-      return `⚖️ **Sales are Identical**\nToday's sales are exactly the same as yesterday: ₹${today.toFixed(2)}.`;
+      if (diff > 0) {
+        return `📈 **Sales are UP!**\nToday's sales (₹${today.toFixed(2)}) are **${percent.toFixed(1)}% higher** than yesterday (₹${yesterday.toFixed(2)}). Great job! 🚀`;
+      } else if (diff < 0) {
+        return `📉 **Sales are Down**\nToday's sales (₹${today.toFixed(2)}) are currently **${percent.toFixed(1)}% lower** than yesterday (₹${yesterday.toFixed(2)}).`;
+      } else {
+        return `⚖️ **Sales are Identical**\nToday's sales are exactly the same as yesterday: ₹${today.toFixed(2)}.`;
+      }
+    } catch (e) {
+      console.error("Chatbot: Sales trend query failed:", e.message);
+      return "Failed to fetch sales trend insights.";
     }
   }
   return null;
@@ -1111,19 +1283,48 @@ function handleKnowledgeBase(text) {
   return null;
 }
 
-export function processChatbotQuery(query, fyCode) {
+export function processChatbotQuery(query, fyCode, sessionId = "default") {
   const text = query.toLowerCase();
+  const context = getContext(sessionId);
+  const intent = detectIntent(text);
 
-  return (
-    handleGreetings(text) ||
-    handleSales(text, fyCode) ||
-    handleBills(text, fyCode) ||
-    handleSync(text, fyCode) ||
-    handleStockAndItems(text) ||
-    handleMasterData(text) ||
-    handleSchemes(text) ||
-    handleInsights(text, fyCode) ||
-    handleKnowledgeBase(text) ||
-    "I'm sorry, I didn't quite understand that.\n\nI am your M99 POS Assistant! Ask me things like:\n- What are today's sales?\n- Price of [Item Code]\n- Stock of [Item Code]\n- Details of bill [Bill No]\n- Payment breakdown\n- What is my sync summary?\n- Scheme analytics\n- Offers on [Item Code]"
-  );
+  let result = null;
+  try {
+    switch (intent) {
+      case "greetings":
+        result = handleGreetings(text);
+        break;
+      case "closing":
+        result = handleClosing(text);
+        break;
+      case "sales":
+        result = handleSales(text, fyCode) || handleInsights(text, fyCode);
+        break;
+      case "bills":
+        result = handleBills(text, fyCode, context);
+        break;
+      case "sync":
+        result = handleSync(text, fyCode);
+        break;
+      case "stock":
+        result = handleStockAndItems(text, context);
+        break;
+      case "schemes":
+        result = handleSchemes(text, context);
+        break;
+      case "master":
+        result = handleMasterData(text);
+        break;
+      case "knowledge":
+        result = handleKnowledgeBase(text);
+        break;
+    }
+  } catch (error) {
+    console.error("Chatbot: Intent Handler Error:", error.message);
+    return "Oops! I encountered an error while trying to answer that. Please try again.";
+  }
+
+  if (result) return result;
+
+  return "I'm sorry, I didn't quite understand that.\n\nI am your M99 POS Assistant! Ask me things like:\n- What are today's sales?\n- Price of [Item Code]\n- Stock of [Item Code]\n- Details of bill [Bill No]\n- Payment breakdown\n- What is my sync summary?\n- Scheme analytics\n- Offers on [Item Code]";
 }

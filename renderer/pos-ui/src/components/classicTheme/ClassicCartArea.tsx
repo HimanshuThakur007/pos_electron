@@ -9,7 +9,7 @@ import {
   // Delete,
   Trash2,
 } from "lucide-react";
-import { getSchemeColor, getDisplayScheme } from "../../utils/posUtils";
+import { getSchemeColor, getDisplayScheme } from "../../core/utils/posUtils";
 
 interface CartItem {
   _rowId: string | number;
@@ -30,6 +30,12 @@ interface CartItem {
   schm_type?: string | number;
   schm_camp_grp?: string;
   appliedQty?: number;
+  offer_type?: string | number | null;
+  offerType?: string | number | null;
+  invoiceNo?: string;
+  invoice_no?: string;
+  invoiceDate?: string;
+  created_at?: string;
 }
 
 interface ClassicCartAreaProps {
@@ -55,6 +61,7 @@ interface ClassicCartAreaProps {
   handleQtyBlur?: (id: string, qty: number) => void;
   qtyFocusTrigger?: number;
   tableFocusTrigger?: number;
+  isSaleReturn?: boolean;
 }
 
 function ShortcutChip({
@@ -99,6 +106,7 @@ export default function ClassicCartArea({
   handleQtyBlur,
   qtyFocusTrigger,
   // tableFocusTrigger,
+  isSaleReturn = false,
 }: ClassicCartAreaProps) {
   const cartCount = Array.isArray(cart) ? cart.length : 0;
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -203,10 +211,24 @@ export default function ClassicCartArea({
       handleScan?.(e);
     }
   };
-
+  // console.log("Rendering ClassicCartArea with cart:", cart);
   // Using fractional units allows all columns to shrink proportionally.
   // 'auto' for the first column lets it be as small as its content (the 'X' button).
-  const gridTemplate = "auto 3fr 1fr 0.8fr 1.2fr 1fr 1fr 0.8fr 1.2fr";
+  const formatDateOnly = (dateStr?: string) => {
+    if (!dateStr) return "-";
+    const dateOnly = String(dateStr).split(" ")[0] || "";
+    if (dateOnly.includes("-")) {
+      const parts = dateOnly.split("-");
+      if (parts.length === 3) {
+        return `${parts[2]}-${parts[1]}-${parts[0]}`;
+      }
+    }
+    return dateOnly || "-";
+  };
+
+  const gridTemplate = isSaleReturn
+    ? "auto 2.5fr 1.8fr 0.8fr 0.8fr 1.1fr 1fr 0.8fr 1fr 1.1fr"
+    : "auto 3fr 1fr 0.8fr 1.2fr 1fr 1fr 0.8fr 1.2fr";
 
   return (
     <div
@@ -224,6 +246,10 @@ export default function ClassicCartArea({
             value={barcode}
             onChange={(e) => setBarcode?.(e.target.value)}
             onKeyDown={handleInputKeyDown}
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
             placeholder="Scan barcode or search product by ItemCode..."
             className="w-full h-11 rounded-xl border border-[#D6DEE9] bg-white px-4 pr-36 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#C9D5F7] focus:border-[#BFD0F7] shadow-sm"
           />
@@ -264,7 +290,9 @@ export default function ClassicCartArea({
         <div className="px-3 py-3 border-b border-[#E8EDF4] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <ShoppingCart size={18} className="text-blue-600" />
-            <div className="font-bold text-slate-900 text-sm">Cart Items</div>
+            <div className="font-bold text-slate-900 text-sm">
+              {isSaleReturn ? "Sale Return Cart Items" : "Cart Items"}
+            </div>
             <div className="min-w-6 h-6 px-2 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
               {cartCount}
             </div>
@@ -304,6 +332,7 @@ export default function ClassicCartArea({
           >
             <div></div>
             <div>PRODUCT DETAILS</div>
+            {isSaleReturn && <div>INVOICE &amp; DATE</div>}
             <div className="text-center">SCHEME</div>
             <div className="text-center">STOCK</div>
             <div className="text-center">QTY</div>
@@ -377,13 +406,6 @@ export default function ClassicCartArea({
                         <span className="">{row.printDesc}</span>
                       </>
                     )}
-                    {/* {getDisplayScheme(row as any) !== "-" && (
-                      <span
-                        className={`text-[10px] ${getSchemeColor(row as any)}`}
-                      >
-                        {getDisplayScheme(row as any)}
-                      </span>
-                    )} */}
                     {row.missingQualifyingAmount &&
                       row.missingQualifyingAmount > 0 && (
                         <div className="text-amber-600 mt-1 flex items-center gap-1 text-[10px] font-medium w-full">
@@ -395,6 +417,20 @@ export default function ClassicCartArea({
                       )}
                   </div>
                 </div>
+
+                {isSaleReturn && (
+                  <div className="flex flex-col min-w-0">
+                    <div
+                      className="font-bold text-slate-800 text-xs truncate"
+                      title={row.invoice_no || row.invoiceNo || "-"}
+                    >
+                      {row.invoice_no || row.invoiceNo || "-"}
+                    </div>
+                    <div className="text-[11px] text-slate-500 font-medium truncate">
+                      {formatDateOnly(row.created_at || row.invoiceDate)}
+                    </div>
+                  </div>
+                )}
 
                 {/* Scheme */}
                 <div className="flex flex-col items-center justify-center">
@@ -453,7 +489,13 @@ export default function ClassicCartArea({
                         e.stopPropagation();
                         updateQty?.(String(row._rowId), 1);
                       }}
-                      className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:hover:bg-white transition-colors"
+                      disabled={row.qty >= row.saleable_qty}
+                      className="px-2 py-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white disabled:cursor-not-allowed transition-colors"
+                      title={
+                        row.qty >= row.saleable_qty
+                          ? `Quantity limit (${row.saleable_qty}) reached`
+                          : "Increase quantity"
+                      }
                       type="button"
                     >
                       <Plus size={14} />

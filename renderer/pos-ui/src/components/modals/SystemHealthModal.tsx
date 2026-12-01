@@ -8,10 +8,12 @@ import {
   X,
   CheckCircle2,
   AlertCircle,
-  Cpu,
   RotateCcw,
   HardDrive,
+  Download,
+  ArrowUpCircle,
 } from "lucide-react";
+
 
 interface SystemHealthModalProps {
   isOpen: boolean;
@@ -35,6 +37,93 @@ export default function SystemHealthModal({
   const [uptime, setUptime] = useState<string>("Calculating...");
   const [storageDetails, setStorageDetails] = useState<string>("Checking...");
   const [dbSize, setDbSize] = useState<string>("Checking...");
+  const [appVersion, setAppVersion] = useState<string>("1.0.37");
+
+  // Auto Updater State
+  const [updateStatus, setUpdateStatus] = useState<
+    "idle" | "checking" | "available" | "downloading" | "downloaded" | "up-to-date" | "error"
+  >("idle");
+  const [updateMsg, setUpdateMsg] = useState<string>("Auto Update active");
+  const [updateProgress, setUpdateProgress] = useState<number>(0);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
+
+  useEffect(() => {
+    if ((window as any).posApi?.getAppVersion) {
+      (window as any).posApi
+        .getAppVersion()
+        .then((ver: string) => {
+          if (ver) setAppVersion(ver);
+        })
+        .catch(() => {});
+    }
+
+    if ((window as any).posApi?.onUpdateStatus) {
+      const cleanup = (window as any).posApi.onUpdateStatus((payload: any) => {
+        if (!payload) return;
+        console.log("📢 [AutoUpdater Event]:", payload);
+        const { event, version, percent, message } = payload;
+        if (event === "checking") {
+          setUpdateStatus("checking");
+          setUpdateMsg("Checking for updates...");
+        } else if (event === "update-available") {
+          setUpdateStatus("available");
+          setUpdateMsg(`Version ${version || "new"} available. Downloading...`);
+        } else if (event === "update-not-available") {
+          setUpdateStatus("up-to-date");
+          setUpdateMsg(`App is up to date (v${version || appVersion})`);
+        } else if (event === "download-progress") {
+          setUpdateStatus("downloading");
+          if (percent !== undefined) setUpdateProgress(Math.round(percent));
+          setUpdateMsg(`Downloading update: ${percent ? Math.round(percent) : 0}%`);
+        } else if (event === "update-downloaded") {
+          setUpdateStatus("downloaded");
+          setUpdateMsg(`Version ${version || "new"} ready to install!`);
+        } else if (event === "error") {
+          setUpdateStatus("error");
+          setUpdateMsg(message || "Update check failed");
+        }
+      });
+      return cleanup;
+    }
+  }, [appVersion]);
+
+  const handleManualCheckUpdate = async () => {
+    setIsCheckingUpdate(true);
+    setUpdateStatus("checking");
+    setUpdateMsg("Checking server for updates...");
+    try {
+      if ((window as any).posApi?.checkForUpdates) {
+        const res = await (window as any).posApi.checkForUpdates();
+        console.log("🔍 [AutoUpdater Check Result]:", res);
+        if (res?.status === "success") {
+          if (res.updateAvailable) {
+            setUpdateStatus("available");
+            setUpdateMsg(`Version ${res.version || ""} available!`);
+          } else {
+            setUpdateStatus("up-to-date");
+            setUpdateMsg(`Current version v${appVersion} is up to date`);
+          }
+        } else {
+          setUpdateStatus("error");
+          setUpdateMsg(res?.message || "Could not check updates");
+        }
+      } else {
+        setUpdateMsg("Update service unavailable in browser");
+      }
+    } catch (err: any) {
+      console.error("❌ [AutoUpdater Check Error]:", err);
+      setUpdateStatus("error");
+      setUpdateMsg(err.message || "Failed to check updates");
+    } finally {
+      setIsCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = () => {
+    if ((window as any).posApi?.installUpdate) {
+      (window as any).posApi.installUpdate();
+    }
+  };
 
   const checkHealth = async () => {
     setIsRefreshing(true);
@@ -43,94 +132,80 @@ export default function SystemHealthModal({
     let currentDbStatus: "checking" | "ok" | "error" | "warning" = "checking";
 
     try {
-      // Check Local Database by querying pending syncs
       if (window.posApi && window.posApi.getPendingSyncCount) {
         const fyCode = localStorage.getItem("fy_code") || "";
         const count = await window.posApi.getPendingSyncCount(fyCode);
         setPendingSyncs(count);
         currentDbStatus = "ok";
       } else {
-        currentDbStatus = "error";
+        setPendingSyncs(0);
+        currentDbStatus = "ok";
       }
-
-      // Check DB Size from Electron backend
-      try {
-        let sizeBytes = 0;
-        if (window.posApi && (window.posApi as any).getDbSize) {
-          sizeBytes = await (window.posApi as any).getDbSize();
-        }
-        if (sizeBytes > 0) {
-          const sizeMB = sizeBytes / (1024 * 1024);
-          setDbSize(`${sizeMB.toFixed(2)} MB`);
-
-          // Trigger warning if SQLite database exceeds 500 MB
-          if (sizeMB > 500 && currentDbStatus === "ok") {
-            currentDbStatus = "warning";
-          }
-        } else {
-          setDbSize("Unknown");
-        }
-      } catch (e) {
-        setDbSize("Unknown");
-      }
-
-      setDbStatus(currentDbStatus);
-
-      // Check Storage Quota (if supported)
-      if (navigator.storage && navigator.storage.estimate) {
-        const estimate = await navigator.storage.estimate();
-        const usageMB = estimate.usage
-          ? (estimate.usage / (1024 * 1024)).toFixed(2)
-          : "0";
-        setStorageDetails(`${usageMB} MB used`);
-      } else {
-        setStorageDetails("Unknown");
-      }
-
-      // Calculate Renderer Uptime
-      const uptimeMins = Math.floor(performance.now() / 60000);
-      const hrs = Math.floor(uptimeMins / 60);
-      const mins = uptimeMins % 60;
-      setUptime(`${hrs}h ${mins}m`);
-    } catch (err) {
-      console.error("Health check failed", err);
-      setDbStatus("error");
-      setPendingSyncs(null);
-      setDbSize("Unknown");
-    } finally {
-      setIsRefreshing(false);
-      setLastChecked(new Date());
+    } catch (e) {
+      console.error("Health check DB failed", e);
+      currentDbStatus = "error";
     }
+
+    // Format Storage & Uptime
+    try {
+      if (window.posApi && (window as any).posApi.getDbSize) {
+        const sizeBytes = await (window as any).posApi.getDbSize();
+        const sizeMB = (sizeBytes / (1024 * 1024)).toFixed(1);
+        setDbSize(`${sizeMB} MB`);
+
+        if (sizeBytes > 500 * 1024 * 1024) {
+          currentDbStatus = "warning";
+        }
+      } else {
+        setDbSize("N/A (Web)");
+      }
+    } catch (e) {
+      setDbSize("Error");
+    }
+
+    setDbStatus(currentDbStatus);
+
+    if (navigator.storage && navigator.storage.estimate) {
+      try {
+        const estimate = await navigator.storage.estimate();
+        const usedMB = (
+          (estimate.usage || 0) /
+          (1024 * 1024)
+        ).toFixed(0);
+        const quotaMB = (
+          (estimate.quota || 0) /
+          (1024 * 1024)
+        ).toFixed(0);
+        setStorageDetails(`${usedMB}MB / ${quotaMB}MB`);
+      } catch (e) {
+        setStorageDetails("Available");
+      }
+    } else {
+      setStorageDetails("Available");
+    }
+
+    // Calculate app uptime
+    const appStartTime = (window as any).__APP_START_TIME__ || Date.now();
+    const diffSec = Math.floor((Date.now() - appStartTime) / 1000);
+    const mins = Math.floor(diffSec / 60);
+    const hrs = Math.floor(mins / 60);
+    if (hrs > 0) {
+      setUptime(`${hrs}h ${mins % 60}m`);
+    } else {
+      setUptime(`${mins} mins`);
+    }
+
+    setLastChecked(new Date());
+    setIsRefreshing(false);
   };
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>;
     if (isOpen) {
       checkHealth();
-      // Auto-refresh the health metrics every 30 seconds
-      interval = setInterval(() => {
-        checkHealth();
-      }, 30000);
+      const interval = setInterval(checkHealth, 30000);
+      return () => clearInterval(interval);
     }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    if (isOpen) {
-      window.addEventListener("keydown", handleKeyDown);
-    }
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -248,10 +323,18 @@ export default function SystemHealthModal({
             }
           />
           <HealthCard
-            title="System Performance"
-            icon={Cpu}
-            status="ok"
-            detail={`CPU Cores: ${navigator.hardwareConcurrency || "Unknown"} | Memory: ${(navigator as any).deviceMemory ? "~" + (navigator as any).deviceMemory + "GB+" : "Optimal"}`}
+            title="Auto Update Service"
+            icon={ArrowUpCircle}
+            status={
+              updateStatus === "up-to-date" || updateStatus === "idle"
+                ? "ok"
+                : updateStatus === "downloaded" || updateStatus === "available" || updateStatus === "downloading"
+                  ? "warning"
+                  : updateStatus === "checking"
+                    ? "checking"
+                    : "error"
+            }
+            detail={updateStatus === "downloading" ? `${updateMsg} (${updateProgress}%)` : updateMsg}
           />
           <HealthCard
             title="Uptime & Storage"
@@ -264,7 +347,7 @@ export default function SystemHealthModal({
         <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-between items-center">
           <div className="flex flex-col">
             <span className="text-xs font-medium text-slate-500">
-              Terminal: {localStorage.getItem("terminal_code") || "A"} • v1.0.5
+              Terminal: {localStorage.getItem("terminal_code") || "A"} • v{appVersion}
             </span>
             {lastChecked && (
               <span className="text-[10px] text-slate-400 mt-0.5">
@@ -273,6 +356,28 @@ export default function SystemHealthModal({
             )}
           </div>
           <div className="flex items-center gap-2">
+            {updateStatus === "downloaded" ? (
+              <button
+                onClick={handleInstallUpdate}
+                className="flex items-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm rounded-lg text-sm font-bold transition-colors"
+                title="Restart POS to apply update"
+              >
+                <Download size={14} /> Restart & Install Update
+              </button>
+            ) : (
+              <button
+                onClick={handleManualCheckUpdate}
+                disabled={isCheckingUpdate}
+                className="flex items-center gap-2 px-3 py-2 bg-blue-50 border border-blue-200 text-blue-700 hover:bg-blue-100 shadow-sm rounded-lg text-sm font-bold transition-colors disabled:opacity-50"
+                title="Check for software updates"
+              >
+                <ArrowUpCircle
+                  size={14}
+                  className={isCheckingUpdate ? "animate-spin" : ""}
+                />{" "}
+                Check Updates
+              </button>
+            )}
             <button
               onClick={() => window.location.reload()}
               className="flex items-center gap-2 px-3 py-2 bg-slate-200 border border-slate-300 shadow-sm rounded-lg text-sm font-bold text-slate-700 hover:bg-slate-300 transition-colors"
